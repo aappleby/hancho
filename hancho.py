@@ -99,7 +99,7 @@ base_types: tuple[type, ...] = (int, float, complex, bool, str, tuple, NoneType,
 opaque_types: tuple[type, ...] = (GeneratorType, contextvars.Context, asyncio.Task, ModuleType, type)
 
 # We generally don't need to see the contents of these in a dump.
-default_folds: list[Any] = ["_dedupe", "_repos", "_scripts", "_tasks", "__builtins__", asyncio.Task]
+default_folds: list[Any] = ["_dedupe", "_repos", "_scripts", "_tasks", "builtins", asyncio.Task]
 
 # endregion
 # ==================================================================================================
@@ -452,7 +452,10 @@ class ScopeMixin:
 # region Dict/Tool
 
 class Dict(dict):
-    """A Dict is a trivial scope intended to be used like the built-in dict."""
+    """
+    A Dict is a wrapper around the built-in dict that adds foo.bar attribute access and some
+    helper methods.
+    """
 
     def __init__(self, *args : Any, **kwargs : Any) -> None:
         self.merge(*args, **kwargs)
@@ -487,14 +490,12 @@ class Dict(dict):
     def fork(self, *args : dict[str, Any], **kwargs : Any) -> Dict:
         return Dict(self, *args, **kwargs)
 
-
 # ====================================
 # A Tool is just a callable alias for Dict to make build scripts more readable.
 
 class Tool(Dict):
     def __call__(self, *args : Any, **kwargs : Any) -> Task:
         return Task(self, *args, **kwargs)
-
 
 # endregion
 # ==================================================================================================
@@ -1111,9 +1112,9 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             return env[key]
 
         # "builtins" scope
-        self.trace_up(cursor, env.__builtins__, "get", key)
-        if key in env.__builtins__:
-            return env.__builtins__[key]
+        self.trace_up(cursor, env.builtins, "get", key)
+        if key in env.builtins:
+            return env.builtins[key]
 
         raise KeyError(key)
 
@@ -1457,7 +1458,7 @@ class Dumper:  #pragma: no cover
         elif key == "__up__": # ugh hardcoding. do we ever hit this?
             #breakpoint()
             return cls._dump_prefix(key, val, opts) + "<up>"
-        elif key == "__builtins__":
+        elif key == "builtins":
             return cls._dump_prefix(key, val, opts) + "<builtins>"
         elif isinstance(val, (type, FunctionType)):
             return cls._dump_scalar(key, val, opts)
@@ -2496,17 +2497,17 @@ class Task:
 # ==================================================================================================
 # region Script
 
-# This is not a types.ModuleType, but it still works fine as one. Making it a ModuleType is a bit
-# annoying to work with.
-
 class Script:
     """
     The Script class holds the self/local/globals/builtin scopes we use when exec()ing the script.
     Any extra args passed into hancho.load(*args, **kwargs) are attached to the script global
     context.
+
+    Script is not a types.ModuleType, but it still works fine as one. Making it a ModuleType is a
+    bit annoying to work with.
     """
 
-    def __init__(self : Script, *args : dict[str, Any], file : str, globals : Dict, **kwargs : Any) -> None:
+    def __init__(self : Script, *args : dict[str, Any], file : str, globals : Dict, builtins : Dict, **kwargs : Any) -> None:
         self.name : str      = "script@" + Path.basename(file)
         self.file : str      = file
         self.path : Realpath = "{realpath(file)}" #type:ignore
@@ -2515,6 +2516,7 @@ class Script:
 
         self._locals   = {}
         self._globals  = globals # All functions declared in the script will bind to this _globals dict.
+        self._builtins = builtins
         self._tasks    = []
 
         # FIXME we still need a test for load(script, test_these_script_args, and_also_these)
@@ -2541,8 +2543,8 @@ class Script:
             return self._locals[key]
         elif key in self._globals:
             return self._globals[key]
-        elif key in self._globals.__builtins__:
-            return self._globals.__builtins__[key]
+        elif key in self._builtins:
+            return self._builtins[key]
         else:
             raise AttributeError(key)
 
@@ -2559,11 +2561,13 @@ class Script:
         ):
             source: str = file.read()
             code: CodeType = compile(source, str(self.path), "exec", dont_inherit=True)
+            self._globals.__builtins__ = self.builtins
             exec(
                 code,
                 self._globals,
                 self._locals
             )
+            del self._globals.__builtins__
             # This merge is _mandatory_, otherwise functions declared in a script cannot see their
             # sibling functions because they do _not_ bind locals, only globals.
             Utils.merge(self._globals, self._locals)
@@ -2623,15 +2627,15 @@ class Env:
     """
     def __init__(self) -> None:
         env = Dict(
-            name         = "env",
-            log          = ___,
-            runner       = ___,
-            project      = ___,
-            build        = ___,
-            repo         = ___,
-            script       = ___,
-            stats        = ___,
-            __builtins__ = Builtins(),
+            name        = "env",
+            log         = ___,
+            runner      = ___,
+            project     = ___,
+            build       = ___,
+            repo        = ___,
+            script      = ___,
+            stats       = ___,
+            builtins    = Builtins(),
             load_script = Env.load_script,
             load_repo   = Env.load_repo,
             start_build = Env.start_build,
@@ -2661,8 +2665,8 @@ class Env:
     def __contains__(self, key : str) -> bool:
         return key in self._cv.get()
 
-    def fork(self, *args : dict[str, Any], **kwargs : Any) -> contextvars.Token:
-        new_globals = self._cv.get().fork(*args, **kwargs)
+    def fork(self) -> contextvars.Token:
+        new_globals = self._cv.get().fork()
         return self._cv.set(new_globals)
 
     @staticmethod
@@ -2672,7 +2676,9 @@ class Env:
         new_repo   = Repo(new_file) if is_repo else env.repo
 
         env.repo = new_repo
-        env.script = Script(*args, file = new_file, globals = env.get(), **kwargs)
+        env.script = Script(
+            *args, file=new_file, globals=env.get(), builtins=env.builtins, **kwargs
+        )
 
         # Expand repo/script - *must* be done in new_globals otherwise things break.
         env.repo.__expand__()
@@ -2759,6 +2765,41 @@ env = Env()
 # ==================================================================================================
 # region main
 
+def init(argv : list[str], stdout : TextIO) -> None:
+    flags = parse_flags(*argv)
+    flags.log.stdout = stdout
+
+    file = flags.project.get('file', "build.hancho")
+
+    env.log = Log(flags.log)
+    env.log.verbose(Log.GRAY3 + f"Command line : {" ".join(sys.argv)}\n")
+    env.log.verbose(Log.GRAY3 + "Verbose mode on\n")
+    env.log.debug  (Log.GRAY3 + "Debug mode on\n")
+    env.log.trace  (Log.GRAY3 + "Trace mode on\n")
+
+    env.runner  = Runner()
+    env.project = Project(flags.project, file = file)
+    env.build   = Build(flags.build)
+    env.repo    = Repo(file = file)
+    env.script  = Script(file = file, globals = env.get(), builtins = env.builtins)
+    env.stats   = Stats()
+
+    Utils.merge(env.get(), flags.extra)
+
+    env.runner.__expand__()
+    env.project.__expand__()
+    env.repo.__expand__()
+    env.script.__expand__()
+
+    env.repo.load_stat_db()
+    env.repo._scripts.append(env.script)
+    env.project._repos.append(env.repo)
+
+def init_for_testing(in_file: str, stdout: TextIO, extra_flags: list[str]) -> Dict:
+    argv = [f"--project.file={in_file}", *(extra_flags or [])]
+    init(argv, stdout)
+    return env.get()
+
 def main() -> int:
     init(sys.argv, sys.stdout)
     env.log.verbose(Log.ORANGE + f"┌─── Running top script {env.script.path}\n")
@@ -2801,43 +2842,6 @@ def main() -> int:
     env.log._flush()
 
     return result
-
-def init(argv : list[str], stdout : TextIO) -> Dict:
-    flags = parse_flags(*argv)
-    flags.log.stdout = stdout
-
-    file = flags.project.get('file', "build.hancho")
-
-    env.log = Log(flags.log)
-    env.log.verbose(Log.GRAY3 + f"Command line : {" ".join(sys.argv)}\n")
-    env.log.verbose(Log.GRAY3 + "Verbose mode on\n")
-    env.log.debug  (Log.GRAY3 + "Debug mode on\n")
-    env.log.trace  (Log.GRAY3 + "Trace mode on\n")
-
-    env.runner  = Runner()
-    env.project = Project(flags.project, file = file)
-    env.build   = Build(flags.build)
-    env.repo    = Repo(file = file)
-    env.script  = Script(file = file, globals = env.get())
-    env.stats   = Stats()
-
-    Utils.merge(env.get(), flags.extra)
-
-    env.runner.__expand__()
-    env.project.__expand__()
-    env.repo.__expand__()
-    env.script.__expand__()
-
-    env.repo.load_stat_db()
-    env.repo._scripts.append(env.script)
-    env.project._repos.append(env.repo)
-
-    return env.get()
-
-def init_for_testing(in_file: str, stdout: TextIO, extra_flags: list[str]) -> Dict:
-    argv = [f"--project.file={in_file}", *(extra_flags or [])]
-    init(argv, stdout)
-    return env.get()
 
 if __name__ == "__main__":
     # Top-level exception handler just so we can print a big red "SOMETHING BROKE" message if
