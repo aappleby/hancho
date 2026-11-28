@@ -484,6 +484,9 @@ class Dict(dict):
             Utils.merge(result, rhs, keep_rhs = False)
         return result
 
+    def fork(self, *args : dict[str, Any], **kwargs : Any) -> Dict:
+        return Dict(self, *args, **kwargs)
+
 
 # ====================================
 # A Tool is just a callable alias for Dict to make build scripts more readable.
@@ -899,141 +902,141 @@ class Stats:
 # ==================================================================================================
 # region Flags
 
-class Flags:
+class Flags(Dict):
+    pass
+
+def parse_flags(*argv : str) -> Flags:
     """
     Command-line flag handling. The argparse library handles known flags, but the user can also
     use arbitrary "--foo.bar.baz=12" flags as well, which will turn into cv_globals.foo.bar.baz.
     """
 
-    def __init__(self) -> None:
-        self.project = Dict()
-        self.build   = Dict()
-        self.log     = Dict()
-        self.extra   = Dict()
+    flags = Flags()
+    flags.project = Dict()
+    flags.build   = Dict()
+    flags.log     = Dict()
+    flags.extra   = Dict()
 
-    def __dump__(self, key : str, opts : Dumper.Opts) -> str:
-        return Dumper._dump_scope(key, self, opts)
+    if len(argv) > 0 and "hancho.py" in argv[0]:
+        argv = argv[1:]
 
-    def parse_flags(self, *argv : str) -> None:
+    # ------------------------------------
+    # fmt: off
 
-        if len(argv) > 0 and "hancho.py" in argv[0]:
-            argv = argv[1:]
+    desc = textwrap.dedent("""
+    ================================================================================
+                    Hancho is a simple, pleasant build system
+    ================================================================================
+    """)
 
-        # ------------------------------------
-        # fmt: off
+    levels: list[str] = ["trace", "debug", "verbose", "info", "warning", "error", "critical", "quiet"]
 
-        desc = textwrap.dedent("""
-        ================================================================================
-                        Hancho is a simple, pleasant build system
-        ================================================================================
-        """)
+    def str_to_bool(v : str) -> bool:
+        if v.lower() in ("yes", "true", "t", "y", "1"): return True
+        if v.lower() in ("no", "false", "f", "n", "0"): return False
+        raise argparse.ArgumentTypeError("Not a bool")
 
-        levels: list[str] = ["trace", "debug", "verbose", "info", "warning", "error", "critical", "quiet"]
+    parser = argparse.ArgumentParser(description = desc, formatter_class = argparse.RawDescriptionHelpFormatter)
 
-        def str_to_bool(v : str) -> bool:
-            if v.lower() in ("yes", "true", "t", "y", "1"): return True
-            if v.lower() in ("no", "false", "f", "n", "0"): return False
-            raise argparse.ArgumentTypeError("Not a bool")
+    parser.add_argument("project.targets",     nargs="*",           help = "The names or partial names of targets to build")
 
-        parser = argparse.ArgumentParser(description = desc, formatter_class = argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--project.opts",      type=str,            help = "File containing JSON that will be used as additional options")
+    parser.add_argument("--project.name",      type=str,            help = "Name of the whole build project, if you don't want it to be 'project'")
+    parser.add_argument("--project.file",      type=str,            help = "Path to the .hancho file that starts the build.")
+    parser.add_argument("--project.root",      type=str,            help = "The top script runs in this directory.")
 
-        parser.add_argument("project.targets",     nargs="*",           help = "The names or partial names of targets to build")
+    parser.add_argument("--build.dir",         type=str,            help = "The name of the directory to put output files in.")
+    parser.add_argument("--build.tag",         type=str,            help = "Tagged builds will have separate subdirectories under the build directory.")
+    parser.add_argument("--build.force",       type=str_to_bool,    help = "Rebuild targets even if they're clean.")
+    parser.add_argument("--build.all_targets", type=str_to_bool,    help = "Build every task in every repo.")
+    parser.add_argument("--build.dry_run",     type=str_to_bool,    help = "Dry run - Do everything except actually run commands.")
+    parser.add_argument("--build.strict",      type=str_to_bool,    help = "Strict mode, slightly more error checking to catch footguns.")
+    parser.add_argument("--build.max_errors",  type=int,            help = "The maximum number of task errors we tolerate before abandoning the build")
+    parser.add_argument("--build.max_jobs",    type=int,            help = "Run a maximum of N jobs in parallel.")
 
-        parser.add_argument("--project.opts",      type=str,            help = "File containing JSON that will be used as additional options")
-        parser.add_argument("--project.name",      type=str,            help = "Name of the whole build project, if you don't want it to be 'project'")
-        parser.add_argument("--project.file",      type=str,            help = "Path to the .hancho file that starts the build.")
-        parser.add_argument("--project.root",      type=str,            help = "The top script runs in this directory.")
+    parser.add_argument("--log.level",         choices=levels,      help = "Select verbosity level.")
+    parser.add_argument("--log.wrap",          type=str_to_bool,    help = "Wrap lines around the console instead of clipping them")
+    parser.add_argument("--log.color",         type=str_to_bool,    help = "Colorize output")
+    parser.add_argument("--log.timestamp",     type=str_to_bool,    help = "Timestamp each log line")
+    parser.add_argument("--log.width",         type=int,            help = "Max width (in characters) of the log if not wrapping lines")
+    parser.add_argument("--log.stdout",        type=str,            help = "Redirect the log's output to this filename")
 
-        parser.add_argument("--build.dir",         type=str,            help = "The name of the directory to put output files in.")
-        parser.add_argument("--build.tag",         type=str,            help = "Tagged builds will have separate subdirectories under the build directory.")
-        parser.add_argument("--build.force",       type=str_to_bool,    help = "Rebuild targets even if they're clean.")
-        parser.add_argument("--build.all_targets", type=str_to_bool,    help = "Build every task in every repo.")
-        parser.add_argument("--build.dry_run",     type=str_to_bool,    help = "Dry run - Do everything except actually run commands.")
-        parser.add_argument("--build.strict",      type=str_to_bool,    help = "Strict mode, slightly more error checking to catch footguns.")
-        parser.add_argument("--build.max_errors",  type=int,            help = "The maximum number of task errors we tolerate before abandoning the build")
-        parser.add_argument("--build.max_jobs",    type=int,            help = "Run a maximum of N jobs in parallel.")
+    # FIXME test -C
 
-        parser.add_argument("--log.level",         choices=levels,      help = "Select verbosity level.")
-        parser.add_argument("--log.wrap",          type=str_to_bool,    help = "Wrap lines around the console instead of clipping them")
-        parser.add_argument("--log.color",         type=str_to_bool,    help = "Colorize output")
-        parser.add_argument("--log.timestamp",     type=str_to_bool,    help = "Timestamp each log line")
-        parser.add_argument("--log.width",         type=int,            help = "Max width (in characters) of the log if not wrapping lines")
-        parser.add_argument("--log.stdout",        type=str,            help = "Redirect the log's output to this filename")
+    parser.add_argument("-o", dest="project.opts",      type=str,            help = "--project.opts=<file>")
+    parser.add_argument("-f", dest="project.file",      type=str,            help = "--project.file=<file>")
+    parser.add_argument("-C", dest="project.root",      type=str,            help = "--project.root=<path>")
+    parser.add_argument("-a", dest="build.all_targets", action='store_const', const = True, help = "--build.all_targets=True")
+    parser.add_argument("-n", dest="build.dry_run",     action='store_const', const = True, help = "--build.dry_run=True")
+    parser.add_argument("-w", dest="log.wrap",          action='store_const', const = True, help = "--log.wrap=True")
+    parser.add_argument("-j", dest="build.max_jobs",    type=int,            help = "--build.max_jobs=<N>")
+    parser.add_argument("-l", dest="log.level",         choices=levels,      help = "--log.level=<level>")
 
-        # FIXME test -C
+    (argv_namespace, unrecognized) = parser.parse_known_args(args=argv)
+    argv_vars = vars(argv_namespace)
 
-        parser.add_argument("-o", dest="project.opts",      type=str,            help = "--project.opts=<file>")
-        parser.add_argument("-f", dest="project.file",      type=str,            help = "--project.file=<file>")
-        parser.add_argument("-C", dest="project.root",      type=str,            help = "--project.root=<path>")
-        parser.add_argument("-a", dest="build.all_targets", action='store_const', const = True, help = "--build.all_targets=True")
-        parser.add_argument("-n", dest="build.dry_run",     action='store_const', const = True, help = "--build.dry_run=True")
-        parser.add_argument("-w", dest="log.wrap",          action='store_const', const = True, help = "--log.wrap=True")
-        parser.add_argument("-j", dest="build.max_jobs",    type=int,            help = "--build.max_jobs=<N>")
-        parser.add_argument("-l", dest="log.level",         choices=levels,      help = "--log.level=<level>")
+    # fmt: on
+    # ------------------------------------
 
-        (argv_namespace, unrecognized) = parser.parse_known_args(args=argv)
-        argv_vars = vars(argv_namespace)
+    def set_by_path(lhs : Any, key : str, val : Any) -> None:
+        if val is None:
+            return
 
-        # fmt: on
-        # ------------------------------------
+        parts: list[str] = key.split(".")
 
-        def set_by_path(lhs : Any, key : str, val : Any) -> None:
-            if val is None:
-                return
+        # Flags we don't know about get shunted to flags.extra
+        if parts[0] not in flags:
+            parts = ['extra', *parts]
 
-            parts: list[str] = key.split(".")
-
-            # Flags we don't know about get shunted to flags.extra
-            if parts[0] not in self.__dict__:
-                parts = ['extra', *parts]
-
-            for part in parts[:-1]:
-                if part not in lhs:
-                    lhs[part] = Dict()
-                lhs = lhs[part]
-            lhs[parts[-1]] = val
+        for part in parts[:-1]:
+            if part not in lhs:
+                lhs[part] = Dict()
+            lhs = lhs[part]
+        lhs[parts[-1]] = val
 
 
-        # ------------------------------------
-        # Load flags from opt_file if present
+    # ------------------------------------
+    # Load flags from opt_file if present
 
-        if (opt_file_name := argv_vars.get("project.opts", None)) and os.path.exists(opt_file_name):
-            with open(str(opt_file_name)) as f:
-                try:
-                    opt_file = json.load(f)
-                    for k, v in opt_file.items():
-                        set_by_path(self.__dict__, k, v)
-                except Exception as _:
-                    print(f"Opt file {opt_file_name!r} invalid!\n")
-                    traceback.print_exc()
+    if (opt_file_name := argv_vars.get("project.opts", None)) and os.path.exists(opt_file_name):
+        with open(str(opt_file_name)) as f:
+            try:
+                opt_file = json.load(f)
+                for k, v in opt_file.items():
+                    set_by_path(flags, k, v)
+            except Exception as _:
+                print(f"Opt file {opt_file_name!r} invalid!\n")
+                traceback.print_exc()
 
-        # ------------------------------------
-        # Add argv_vars
+    # ------------------------------------
+    # Add argv_vars
 
-        for k, v in argv_vars.items():
-            set_by_path(self.__dict__, k, v)
+    for k, v in argv_vars.items():
+        set_by_path(flags, k, v)
 
-        # ------------------------------------
-        # Unrecognized command line flags also become config fields if they are flag-like.
-        # Naked flags become {"name":True}, number types become numbers, "true" and "false"
-        # become bools (regardless of capitalization), everything else becomes a string.
+    # ------------------------------------
+    # Unrecognized command line flags also become config fields if they are flag-like.
+    # Naked flags become {"name":True}, number types become numbers, "true" and "false"
+    # become bools (regardless of capitalization), everything else becomes a string.
 
-        for chunk in unrecognized:
-            if match := re.match(pattern=r"--([^=]+)=(.+)", string=chunk):
-                key:str = match.group(1)
-                val:str = match.group(2)
-                val:str = val.lower()
+    for chunk in unrecognized:
+        if match := re.match(pattern=r"--([^=]+)=(.+)", string=chunk):
+            key:str = match.group(1)
+            val:str = match.group(2)
+            val:str = val.lower()
 
-                def convert(val : Any) -> Any:
-                    converters = [str_to_bool, int, float, lambda x : x]
-                    for c in converters:
-                        try:
-                            return c(val)
-                        except Exception as _:
-                            pass
-                    return None
+            def convert(val : Any) -> Any:
+                converters = [str_to_bool, int, float, lambda x : x]
+                for c in converters:
+                    try:
+                        return c(val)
+                    except Exception as _:
+                        pass
+                return None
 
-                set_by_path(self.__dict__, key, convert(val))
+            set_by_path(flags, key, convert(val))
+
+    return flags
 
 # endregion
 # ==================================================================================================
@@ -1103,14 +1106,14 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
                 break
 
         # "global" scope
-        self.trace_up(cursor, cv.get(), "get", key)
-        if key in cv:
-            return cv[key]
+        self.trace_up(cursor, env.get(), "get", key)
+        if key in env:
+            return env[key]
 
         # "builtins" scope
-        self.trace_up(cursor, cv.__builtins__, "get", key)
-        if key in cv.__builtins__:
-            return cv.__builtins__[key]
+        self.trace_up(cursor, env.__builtins__, "get", key)
+        if key in env.__builtins__:
+            return env.__builtins__[key]
 
         raise KeyError(key)
 
@@ -1174,10 +1177,10 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
         var : Any = text
 
         # Bail out if we've recursed too many times.
-        old_depth = cv.stats.expand_depth
+        old_depth = env.stats.expand_depth
         if old_depth > Expander.MAX_DEPTH:
             raise RecursionError(f"Expansion failed to terminate after {old_depth} recursions: {var!r}")
-        cv.stats.expand_depth = old_depth + 1
+        env.stats.expand_depth = old_depth + 1
 
         trace_started = False
         old_var = None
@@ -1201,10 +1204,10 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
                 # If there's only one macro block, eval it unless we've done too many evals already.
                 elif literals == 0 and macros == 1:
                     block = blocks[0]
-                    old_evals = cv.stats.expand_evals
+                    old_evals = env.stats.expand_evals
                     if old_evals >= self.MAX_EVALS:
                         raise RecursionError(f"Expansion failed to terminate after {old_evals} evals: {block!r}")
-                    cv.stats.expand_evals = old_evals + 1
+                    env.stats.expand_evals = old_evals + 1
 
                     try:
                         self.trace_start(self.expand_object, "eval", block)
@@ -1213,9 +1216,9 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
                     except RecursionError:
                         raise
                     except Exception as _:
-                        cv.log.trace("\n")
-                        cv.log.trace(f"Eval failed because {_!r}\n")
-                        cv.log.trace("\n")
+                        env.log.trace("\n")
+                        env.log.trace(f"Eval failed because {_!r}\n")
+                        env.log.trace("\n")
                     finally:
                         self.trace_end(self.expand_object, "eval", block, var)
 
@@ -1239,10 +1242,10 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
         finally:
             if trace_started:
                 self.trace_end(self.expand_object, "expand", text, var)
-            cv.stats.expand_depth = old_depth
+            env.stats.expand_depth = old_depth
             if old_depth == 0:
                 # We just finished an expansion - reset the eval budget
-                cv.stats.expand_evals = 0
+                env.stats.expand_evals = 0
 
         var = var.expand_object if isinstance(var, Expander) else var
         return var
@@ -1295,8 +1298,8 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
         return Expander.SplitCount(literals = literals, macros = macros)
 
     def trace_start(self, scope : Any, action : str, arg : Any) -> None: #pragma: no cover
-        if 'log' not in cv: return
-        if cv.log._level_int > Log.TRACE: return
+        if 'log' not in env: return
+        if env.log._level_int > Log.TRACE: return
 
         scope_tag    = Utils.instance_tag(scope)
         scope_color  = Utils.obj_to_ansi_color(scope)
@@ -1319,32 +1322,32 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             indent_color = Utils.hex_to_ansi(0xFFFFFF)
 
         if action == "range":
-            cv.log.trace(f"{Log.WHITE}┌── {scope_color}{scope_tag}{Log.RESET} begin {arg}\n")
-            cv.log.indent(Log.WHITE)
+            env.log.trace(f"{Log.WHITE}┌── {scope_color}{scope_tag}{Log.RESET} begin {arg}\n")
+            env.log.indent(Log.WHITE)
         else:
-            cv.log.trace(f"{indent_color}{scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET}\n")
-            cv.log.indent(indent_color)
+            env.log.trace(f"{indent_color}{scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET}\n")
+            env.log.indent(indent_color)
 
     def trace_up(self, scope : Any, up : Any, action : str, arg : str) -> None: #pragma: no cover
-        if 'log' not in cv: return
-        if cv.log._level_int > Log.TRACE: return
+        if 'log' not in env: return
+        if env.log._level_int > Log.TRACE: return
 
         up_tag    = Utils.instance_tag(up)
         up_color  = Utils.obj_to_ansi_color(up)
         action_color = Utils.hex_to_ansi(0xAAAAFF)
 
-        cv.log.trace(f"{up_color}^{up_tag}.{action_color}{action}({arg}){Log.RESET}\n")
+        env.log.trace(f"{up_color}^{up_tag}.{action_color}{action}({arg}){Log.RESET}\n")
 
     def trace_end(self, scope : Any, action : str, arg : Any, result : Any) -> None: #pragma: no cover
-        if 'log' not in cv: return
-        if cv.log._level_int > Log.TRACE: return
+        if 'log' not in env: return
+        if env.log._level_int > Log.TRACE: return
 
         scope_tag    = Utils.instance_tag(scope)
         scope_color  = Utils.obj_to_ansi_color(scope)
         action_color = Log.RESET
-        indent_color = cv.log._indent_stack[-1]
+        indent_color = env.log._indent_stack[-1]
 
-        cv.log.dedent()
+        env.log.dedent()
 
         if action == "expand":
             arg = repr(arg)
@@ -1361,7 +1364,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             result = result.expand_object
 
         if action == "range":
-            cv.log.trace(f"{Log.WHITE}└── {scope_color}{scope_tag}{Log.RESET} end {arg}\n")
+            env.log.trace(f"{Log.WHITE}└── {scope_color}{scope_tag}{Log.RESET} end {arg}\n")
         else:
             result_color = Utils.obj_to_ansi_color(result)
             #result_type  = type(result)
@@ -1372,9 +1375,9 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             #log.trace(f"{indent_color}└─>{scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}) = {Log.RESET}")
 
             if Utils.is_list(result) or Utils.is_dict(result):
-                cv.log.trace(f"{indent_color}└─> {scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET} = {result_color}{Utils.instance_tag(result)}\n")
+                env.log.trace(f"{indent_color}└─> {scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET} = {result_color}{Utils.instance_tag(result)}\n")
             else:
-                cv.log.trace(f"{indent_color}└─> {scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET} = {result_color}{result!r}\n")
+                env.log.trace(f"{indent_color}└─> {scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET} = {result_color}{result!r}\n")
 
 # endregion
 # ==================================================================================================
@@ -1710,7 +1713,7 @@ class Runner:
         # ------------------------------------
         # Create asyncio tasks for all enabled Hancho tasks.
 
-        for repo in cv.project._repos:
+        for repo in env.project._repos:
             for task in repo.yield_tasks():
                 if task._enabled:
                     task.create_aio_task()
@@ -1718,54 +1721,54 @@ class Runner:
         # ------------------------------------
         # Await tasks in the asyncio queue until the queue is empty, or we hit too many failures.
 
-        cv.log.verbose("Running tasks...\n")
+        env.log.verbose("Running tasks...\n")
 
-        while self._live_aio_tasks and (cv.stats.tasks_broken + cv.stats.tasks_failed) <= self.max_errors:
+        while self._live_aio_tasks and (env.stats.tasks_broken + env.stats.tasks_failed) <= self.max_errors:
             finished_aio_task:asyncio.Task = await self._aio_done_queue.get()
             task:Task = finished_aio_task.hancho_task # type: ignore
 
             if task._error is None:
                 task._complete = True
                 if task._skipped:
-                    cv.stats.tasks_skipped += 1
+                    env.stats.tasks_skipped += 1
                 else:
-                    cv.stats.tasks_finished += 1
+                    env.stats.tasks_finished += 1
             else:
                 match type(task._error):
                     case asyncio.CancelledError:
-                        cv.stats.tasks_cancelled += 1
+                        env.stats.tasks_cancelled += 1
                     case Task.CANCELLED:
-                        cv.stats.tasks_cancelled += 1
+                        env.stats.tasks_cancelled += 1
                     case Task.BROKEN:
-                        cv.stats.tasks_broken += 1
+                        env.stats.tasks_broken += 1
                     case Task.FAILED:
-                        cv.stats.tasks_failed += 1
+                        env.stats.tasks_failed += 1
                     case _:
-                        cv.log.warning(f"Weird exception {type(task._error)} >{task._error}< at {time.perf_counter()}\n")
-                        cv.stats.tasks_failed += 1
+                        env.log.warning(f"Weird exception {type(task._error)} >{task._error}< at {time.perf_counter()}\n")
+                        env.stats.tasks_failed += 1
 
             if finished_aio_task is not None:
                 self._live_aio_tasks.discard(finished_aio_task)
 
-        failures: int = cv.stats.tasks_broken + cv.stats.tasks_failed
+        failures: int = env.stats.tasks_broken + env.stats.tasks_failed
         if failures > self.max_errors:
-            cv.log.error(f"Too many failures after {failures}, cancelling tasks and stopping build\n")
+            env.log.error(f"Too many failures after {failures}, cancelling tasks and stopping build\n")
 
             # Cancel all the asyncio.Tasks that haven't completed yet
-            cv.log.warning(f"Cancelling {len(self._live_aio_tasks)} tasks\n")
+            env.log.warning(f"Cancelling {len(self._live_aio_tasks)} tasks\n")
 
             # This tasks_cancelled count may be off by one or two due to in-flight tasks not being
             # accounted for in live_aio_tasks, but it doesn't matter - we're about to bail out due
             # to failures or someone ctrl-c'ing the build, this is purely cosmetic.
 
-            cv.stats.tasks_cancelled += len(self._live_aio_tasks)
+            env.stats.tasks_cancelled += len(self._live_aio_tasks)
             for t in self._live_aio_tasks:
                 t.cancel()
 
             # and then wait on their cancellations to complete (it isn't instantaneous)
             await asyncio.gather(*self._live_aio_tasks, return_exceptions=True)
 
-        return 1 if cv.stats.tasks_failed or cv.stats.tasks_broken else 0
+        return 1 if env.stats.tasks_failed or env.stats.tasks_broken else 0
 
 # endregion
 # ==================================================================================================
@@ -1852,12 +1855,12 @@ class Repo:
 
     def load_stat_db(self) -> None:
         if Path.isfile(self.stat_db_path):
-            cv.log.verbose(f"Loading stat_db {self.stat_db_path}\n")
+            env.log.verbose(f"Loading stat_db {self.stat_db_path}\n")
             json_stats = Utils.load_json(self.stat_db_path)
             for file, json_stat in json_stats.items():
                 self._stat_db[file] = json_stat
         else:
-            cv.log.verbose(Log.DRED + f"Stat db not found: {self.stat_db_path}\n")
+            env.log.verbose(Log.DRED + f"Stat db not found: {self.stat_db_path}\n")
 
     # FIXME this should go to Utils
     @classmethod
@@ -1884,7 +1887,7 @@ class Repo:
         return deplines
 
     def save_stat_db(self) -> None:
-        cv.log.verbose(Log.DGREEN + f"Saving stat_db {self.stat_db_path}\n")
+        env.log.verbose(Log.DGREEN + f"Saving stat_db {self.stat_db_path}\n")
         Utils.save_json(self._stat_db, self.stat_db_path)
 
     def save_comp_db(self) -> None:
@@ -1908,20 +1911,20 @@ class Repo:
     # FIXME move to Utils
     @classmethod
     def hash_file(cls, abs_path : Realpath) -> str:
-        cv.stats.hash_calls += 1
+        env.stats.hash_calls += 1
 
         time_a = time.perf_counter()
         with open(str(abs_path), "rb") as f:
-            cv.stats.hash_bytes += os.fstat(f.fileno()).st_size
+            env.stats.hash_bytes += os.fstat(f.fileno()).st_size
             digest = hashlib.file_digest(f, lambda: hashlib.blake2b(digest_size=16)).hexdigest()
         time_b = time.perf_counter()
 
-        cv.stats.hash_time += time_b - time_a
+        env.stats.hash_time += time_b - time_a
         return digest
 
     # FIXME move to Utils
     def get_stat(self, file : Realpath) -> dict:
-        cv.stats.stat_calls += 1
+        env.stats.stat_calls += 1
 
         _hash = self.hash_file(file)
         _stat = os.stat(file)
@@ -2045,7 +2048,7 @@ class Task:
 
         # ----------------------------------------
 
-        cv.script._tasks.append(self)
+        env.script._tasks.append(self)
 
         # Auto-start the task if it was created dynamically during the build.
         if Utils.in_event_loop():
@@ -2081,8 +2084,8 @@ class Task:
         if self._aio_task is None:
             t = asyncio.create_task(self.task_top(), context=self._aio_context)
             setattr(t, "hancho_task", self)  # noqa: B010
-            cv.runner._live_aio_tasks.add(t)
-            t.add_done_callback(lambda t: cv.runner._aio_done_queue.put_nowait(t))
+            env.runner._live_aio_tasks.add(t)
+            t.add_done_callback(lambda t: env.runner._aio_done_queue.put_nowait(t))
             self._aio_task = t
 
     def queue_task(self) -> None:
@@ -2090,7 +2093,7 @@ class Task:
             return
 
         self._enabled = True
-        cv.stats.tasks_enabled += 1
+        env.stats.tasks_enabled += 1
 
         # If this task was dynamically created during the build, add it to asyncio immediately.
         if Utils.in_event_loop():
@@ -2109,7 +2112,7 @@ class Task:
         except (Exception, asyncio.CancelledError) as ex:
             self._error = ex
         finally:
-            cv.runner.release(self._cores)
+            env.runner.release(self._cores)
 
         if self._error:
             self.log_task(Log.ERROR, traceback.format_exception(self._error))
@@ -2128,8 +2131,8 @@ class Task:
         # ------------------------------------
         # We're ready to run
 
-        cv.stats.tasks_started += 1
-        self._task_id = cv.stats.tasks_started
+        env.stats.tasks_started += 1
+        self._task_id = env.stats.tasks_started
 
         # ------------------------------------
         # Expand all mandatory fields in the raw config and fix raw file paths.
@@ -2170,7 +2173,7 @@ class Task:
         # ------------------------------------
         # Wait for enough jobs to free up to run this task.
 
-        self._cores = await cv.runner.acquire(self.job_size)
+        self._cores = await env.runner.acquire(self.job_size)
 
         # ------------------------------------
         # Print what we're about to run
@@ -2211,11 +2214,11 @@ class Task:
 
             for file in Utils.leaves([self._in_files, self._deplines]):
                 if Path.exists(file):
-                    cv.repo.update_stat(file, None)
+                    env.repo.update_stat(file, None)
 
             for file in Utils.leaves(self._out_files):
                 if Path.exists(file):
-                    cv.repo.update_stat(file, self.command)
+                    env.repo.update_stat(file, self.command)
 
     async def await_inputs(self) -> None:
         # NOTE: Hancho _cannot_ have dependency cycles unless you do something really sketchy via
@@ -2323,8 +2326,8 @@ class Task:
         # Check for all task issues that break the build
 
         try:
-            if not Path.startswith(self.dest, cv.repo.root):
-                raise Task.BROKEN(f"The build destination {self.dest} is not under the repo root {cv.repo.root}")
+            if not Path.startswith(self.dest, env.repo.root):
+                raise Task.BROKEN(f"The build destination {self.dest} is not under the repo root {env.repo.root}")
         finally:
             pass
 
@@ -2352,9 +2355,9 @@ class Task:
         # Check for task collisions
         for files in self._out_files.values():
             for file in files:
-                if file in cv.project._all_outputs:
+                if file in env.project._all_outputs:
                     raise Task.BROKEN(f"TaskCollision: Multiple tasks build {file}")
-                cv.project._all_outputs.add(file)
+                env.project._all_outputs.add(file)
 
         # Check for missing inputs. We have to check dry_run, as the input files may only exist if
         # we're really running tasks.
@@ -2384,12 +2387,12 @@ class Task:
             if not Path.isfile(file):
                 return f"File missing: {file!r}"
             file = Realpath(file)
-            if reason := cv.repo.stat_changed2(file):
+            if reason := env.repo.stat_changed2(file):
                 return reason
 
         for file in Utils.leaves(self._out_files):
             file = Realpath(file)
-            if cv.repo.command_changed(file, self.command):
+            if env.repo.command_changed(file, self.command):
                 return f"Command mismatch for {file!r}"
 
         # No changes, no reason to rebuild.
@@ -2401,7 +2404,7 @@ class Task:
         """
 
         # Prints "some/folder$ g++ blah blah blah"
-        self.log_task(Log.INFO, Log.GRAY3 + f"{Path.relpath(self.cwd, cv.repo.root)}$ {command}\n")
+        self.log_task(Log.INFO, Log.GRAY3 + f"{Path.relpath(self.cwd, env.repo.root)}$ {command}\n")
 
         proc = None
         try:
@@ -2457,7 +2460,7 @@ class Task:
         in the callback will be correct.
         """
 
-        with chdir(cv.script.root):
+        with chdir(env.script.root):
             result = command(self)
             if inspect.isawaitable(result):
                 result = await result
@@ -2485,9 +2488,9 @@ class Task:
             all_lines.extend(chunk.splitlines(keepends = True))
 
         for line in all_lines:
-            if not cv.log._line_buffer:
-                cv.log._log(level, "", f"[{self._task_id:3d}/{cv.stats.tasks_enabled:3d}] ")
-            cv.log._log(level, color, line)
+            if not env.log._line_buffer:
+                env.log._log(level, "", f"[{self._task_id:3d}/{env.stats.tasks_enabled:3d}] ")
+            env.log._log(level, color, line)
 
 # endregion
 # ==================================================================================================
@@ -2503,7 +2506,7 @@ class Script:
     context.
     """
 
-    def __init__(self : Script, *args : dict[str, Any], file : str, globals : Globals, **kwargs : Any) -> None:
+    def __init__(self : Script, *args : dict[str, Any], file : str, globals : Dict, **kwargs : Any) -> None:
         self.name : str      = "script@" + Path.basename(file)
         self.file : str      = file
         self.path : Realpath = "{realpath(file)}" #type:ignore
@@ -2551,7 +2554,7 @@ class Script:
         """
 
         with (
-            cv.set(self._globals),
+            env.set(self._globals),
             self._globals.log.indenter(Log.VERBOSE, Log.ORANGE),
             chdir(self.root),
             open(str(self.path), encoding="utf-8") as file,
@@ -2612,82 +2615,81 @@ class Builtins(Dict):
 # ==================================================================================================
 # region Globals
 
-def _load(file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
-
+def _load(file : str, is_repo : bool, *args : Any, **kwargs : Any) -> None:
     # Create new_globals/new_script but do _not_ exec the script yet.
-    new_file   = Realpath(Expander(cv.script).expand(file))
-    new_repo   = Repo(new_file) if is_repo else cv.repo
+    new_file   = Realpath(Expander(env.script).expand(file))
+    new_repo   = Repo(new_file) if is_repo else env.repo
 
-    new_globals = Globals()
-    new_globals.update(**cv.get())
-    new_globals.repo = new_repo
-    new_globals.script = Script(*args, file = new_file, globals = new_globals, **kwargs)
-    new_script = new_globals.script
+    env.repo = new_repo
+    env.script = Script(*args, file = new_file, globals = env.get(), **kwargs)
 
     # Expand repo/script - *must* be done in new_globals otherwise things break.
-    with cv.set(new_globals):
-        if is_repo:
-            new_repo.__expand__()
-            new_repo.load_stat_db()
-        new_script.__expand__()
+    env.repo.__expand__()
+    env.script.__expand__()
 
     # Check if the requested script + args is a duplicate.
-    public_stuff = {k:v for k, v in new_script.__dict__.items() if not k.startswith("_")}
+    public_stuff = {k:v for k, v in env.script.__dict__.items() if not k.startswith("_")}
     dedupe_key = Dumper.any_to_key(public_stuff)
-    if dupe := cv.project._dedupe.get(dedupe_key, None):
-        cv.log.verbose(Log.LIME + f"Deduped {new_script.path}\n")
-        return dupe
+    if dupe := env.project._dedupe.get(dedupe_key, None):
+        env.log.verbose(Log.LIME + f"Deduped {env.script.path}\n")
+        env.script = dupe
 
     # Script is not a dupe, add it to the project and exec it.
-    new_globals.project._dedupe[dedupe_key] = new_script
-    new_repo._scripts.append(new_script)
+
     if is_repo:
-        new_globals.project._repos.append(new_repo)
+        new_repo.load_stat_db()
 
-    new_globals.log.verbose(Log.ORANGE + f"┌─── Running script {new_script.path}\n")
-    new_script.exec()
+    env.project._dedupe[dedupe_key] = env.script
+    new_repo._scripts.append(env.script)
+    if is_repo:
+        env.project._repos.append(new_repo)
 
-    return new_script
+    env.log.verbose(Log.ORANGE + f"┌─── Running script {env.script.path}\n")
+    env.script.exec()
 
 def load_script(file : str, *args : Any, **kwargs : Any) -> Script:
-    return _load(file, False, *args, **kwargs)
+    with env.fork():
+        _load(file, False, *args, **kwargs)
+        return env.script
 
 def load_repo(file : str, *args : Any, **kwargs : Any) -> Script:
-    return _load(file, True, *args, **kwargs)
+    with env.fork():
+        _load(file, True, *args, **kwargs)
+        return env.script
 
 def start_build() -> int:
 
     # ------------------------------------
     # Select the set of tasks to run.
 
-    if cv.project.targets:
-        for target in cv.project.targets:
+    if env.project.targets:
+        for target in env.project.targets:
             # Enable all tasks whose name contains any of the targets
-            for repo in cv.project._repos:
+            for repo in env.project._repos:
                 for task in repo.yield_tasks():
                     if task.name is not None and target in task.name:
                         task.queue_task()
 
-    elif cv.build.all_targets:
-        for repo in cv.project._repos:
+    elif env.build.all_targets:
+        for repo in env.project._repos:
             for task in repo.yield_tasks():
                 task.queue_task()
 
     else:
         # Enable all tasks in the top repo
-        for task in cv.project._repos[0].yield_tasks():
+        for task in env.project._repos[0].yield_tasks():
             task.queue_task()
 
     # ------------------------------------
     # Run the tasks.
 
-    result: int = cv.runner.run_tasks()
+    result: int = env.runner.run_tasks()
 
     # ------------------------------------
     # Update stat DBs.
 
-    if not cv.build.dry_run:
-        for repo in cv.project._repos:
+    if not env.build.dry_run:
+        for repo in env.project._repos:
             for task in repo.yield_tasks():
                 if task._complete:
                     task.update_repo_stat_db()
@@ -2695,27 +2697,24 @@ def start_build() -> int:
 
     return result
 
-class Globals(Dict):
-    def __init__(self) -> None:
-        self.name         = "globals"
-        self.log          = ___
-        self.runner       = ___
-        self.project      = ___
-        self.build        = ___
-        self.repo         = ___
-        self.script       = ___
-        self.stats        = ___
-        self.__builtins__ = Builtins()
+#class Globals(Dict):
+#    def __init__(self, *args : dict[str, Any], **kwargs : Any) -> None:
+#        self.name         = "globals"
+#        self.log          = ___
+#        self.runner       = ___
+#        self.project      = ___
+#        self.build        = ___
+#        self.repo         = ___
+#        self.script       = ___
+#        self.stats        = ___
+#        self.__builtins__ = Builtins()
+#
+#        self.load_script = load_script
+#        self.load_repo   = load_repo
+#        self.start_build = start_build
+#        super().__init__(*args, **kwargs)
 
-        self.load_script = load_script
-        self.load_repo   = load_repo
-        self.start_build = start_build
-
-# endregion
-# ==================================================================================================
-# region CVGlobals
-
-class CVGlobals:
+class Env:
     """
     We need to bind the globals object to a contextvar so that when Tasks run inside asyncio, they
     always see the set of globals they were created with and _not_ globals from some other task/
@@ -2724,38 +2723,144 @@ class CVGlobals:
     instead of only "cv.get().project", "cv.project" also works.
     """
     def __init__(self) -> None:
-        self._cv : contextvars.ContextVar[dict] = contextvars.ContextVar("globals")
+        g = Dict()
+        g.name         = "globals"
+        g.log          = ___
+        g.runner       = ___
+        g.project      = ___
+        g.build        = ___
+        g.repo         = ___
+        g.script       = ___
+        g.stats        = ___
+        g.__builtins__ = Builtins()
 
-    def get(self) -> dict:
+        g.load_script = load_script
+        g.load_repo   = load_repo
+        g.start_build = start_build
+
+        cv : contextvars.ContextVar[Dict] = contextvars.ContextVar("globals")
+        cv.set(g)
+        super().__setattr__("_cv", cv)
+
+    def get(self) -> Dict:
         return self._cv.get()
 
-    def set(self, globals : dict) -> contextvars.Token[dict]:
+    def set(self, globals : Dict) -> contextvars.Token[Dict]:
         return self._cv.set(globals)
+
+    def __setattr__(self, key : str, val : Any) -> None:
+        self._cv.get()[key] = val
 
     def __getattr__(self, key : str) -> Any:
         try:
             return self.__getitem__(key)
         except KeyError as err:
-            raise AttributeError(f"key '{key}' not in CVGlobals") from err
+            raise AttributeError(f"key '{key}' not in env") from err
 
     def __getitem__(self, key : str) -> bool:
-        return self.get()[key]
+        return self._cv.get()[key]
 
     def __contains__(self, key : str) -> bool:
-        return key in self.get()
+        return key in self._cv.get()
 
-cv = CVGlobals()
+    def fork(self, *args : dict[str, Any], **kwargs : Any) -> contextvars.Token:
+        new_globals = self._cv.get().fork(*args, **kwargs)
+        return self._cv.set(new_globals)
+
+env = Env()
 
 # endregion
 # ==================================================================================================
-# region _start/main
+# region main
 
-def _start() -> int:
+def main() -> int:
+    init(sys.argv, sys.stdout)
+    env.log.verbose(Log.ORANGE + f"┌─── Running top script {env.script.path}\n")
+    env.script.exec()
+
+    # ------------------------------------
+    # Build everything
+
+    time_a = time.perf_counter()
+    result = start_build()
+    time_b = time.perf_counter()
+    env.log.verbose(text=Log.DBLUE + f"Build took {time_b - time_a:8.6f} seconds\n")
+
+    # ------------------------------------
+    # Print build stats
+
+    env.stats.tasks_created = 0
+    for repo in env.project._repos:
+        env.stats.tasks_created += len(list(repo.yield_tasks()))
+
+    env.log._log(
+        Log.VERBOSE,
+        Log.DBLUE,
+        "Stats: " + Dumper.dump(env.stats, print_id=False) + "\n",
+    )
+
+    # ------------------------------------
+    # Print pass/fail
+
+    if env.stats.tasks_failed or env.stats.tasks_broken:
+        env.log.error("BUILD FAILED\n")
+    elif env.stats.tasks_finished:
+        env.log.info(Log.GREEN + "BUILD PASSED\n")
+    else:
+        env.log.info(Log.BLUE + "BUILD CLEAN\n")
+
+    # ------------------------------------
+    # Done
+
+    env.log._flush()
+
+    return result
+
+def init(argv : list[str], stdout : TextIO) -> Dict:
+    flags = parse_flags(*argv)
+    flags.log.stdout = stdout
+
+    file = flags.project.get('file', "build.hancho")
+
+    env.log = Log(flags.log)
+
+    env.log.verbose(Log.GRAY3 + f"Command line : {" ".join(sys.argv)}\n")
+    env.log.verbose(Log.GRAY3 + "Verbose mode on\n")
+    env.log.debug  (Log.GRAY3 + "Debug mode on\n")
+    env.log.trace  (Log.GRAY3 + "Trace mode on\n")
+
+    env.runner  = Runner()
+    env.project = Project(flags.project, file = file)
+    env.build   = Build(flags.build)
+    env.repo    = Repo(file = file)
+    env.script  = Script(file = file, globals = env.get())
+    env.stats   = Stats()
+    #cv.builtins = Builtins.inst
+
+    Utils.merge(env.get(), flags.extra)
+
+    env.runner.__expand__()
+    env.project.__expand__()
+    env.repo.__expand__()
+    env.script.__expand__()
+
+    env.repo.load_stat_db()
+    env.repo._scripts.append(env.script)
+    env.project._repos.append(env.repo)
+
+    return env.get()
+
+def init_for_testing(in_file: str, stdout: TextIO, extra_flags: list[str]) -> dict:
+    argv = [f"--project.file={in_file}", *(extra_flags or [])]
+    init(argv, stdout)
+    return env.get()
+
+if __name__ == "__main__":
     # Top-level exception handler just so we can print a big red "SOMETHING BROKE" message if
     # we failed to catch an exception during load/build. The 'except' clause should catch
     # Exception and not BaseException so ctrl-c doesn't get misinterpreted as a Hancho bug.
     try:
-        return main()
+        sys.exit(main())
     except Exception:
         print(f"{Log.RED}Hancho hit an unhandled exception:{Log.RESET}\n")
         print(traceback.format_exc())
@@ -2763,96 +2868,6 @@ def _start() -> int:
 
         # Re-raise in debug builds so the debugger will stop execution.
         raise
-
-def main() -> int:
-    globals = init(sys.argv, sys.stdout)
-    globals.log.verbose(Log.ORANGE + f"┌─── Running top script {globals.script.path}\n")
-    globals.script.exec()
-
-    # ------------------------------------
-    # Build everything
-
-    time_a = time.perf_counter()
-    with cv.set(globals):
-        result = start_build()
-    time_b = time.perf_counter()
-    globals.log.verbose(text=Log.DBLUE + f"Build took {time_b - time_a:8.6f} seconds\n")
-
-    # ------------------------------------
-    # Print build stats
-
-    globals.stats.tasks_created = 0
-    for repo in globals.project._repos:
-        globals.stats.tasks_created += len(list(repo.yield_tasks()))
-
-    globals.log._log(
-        Log.VERBOSE,
-        Log.DBLUE,
-        "Stats: " + Dumper.dump(globals.stats, print_id=False) + "\n",
-    )
-
-    # ------------------------------------
-    # Print pass/fail
-
-    if globals.stats.tasks_failed or globals.stats.tasks_broken:
-        globals.log.error("BUILD FAILED\n")
-    elif globals.stats.tasks_finished:
-        globals.log.info(Log.GREEN + "BUILD PASSED\n")
-    else:
-        globals.log.info(Log.BLUE + "BUILD CLEAN\n")
-
-    # ------------------------------------
-    # Done
-
-    globals.log._flush()
-
-    return result
-
-def init(argv : list[str], stdout : TextIO) -> Globals:
-    flags = Flags()
-    flags.parse_flags(*argv)
-    flags.log.stdout = stdout
-
-    file = flags.project.get('file', "build.hancho")
-
-    globals = Globals()
-    globals.log = Log(flags.log)
-
-    globals.log.verbose(Log.GRAY3 + f"Command line : {" ".join(sys.argv)}\n")
-    globals.log.verbose(Log.GRAY3 + "Verbose mode on\n")
-    globals.log.debug  (Log.GRAY3 + "Debug mode on\n")
-    globals.log.trace  (Log.GRAY3 + "Trace mode on\n")
-
-    globals.runner  = Runner()
-    globals.project = Project(flags.project, file = file)
-    globals.build   = Build(flags.build)
-    globals.repo    = Repo(file = file)
-    globals.script  = Script(file = file, globals = globals)
-    globals.stats   = Stats()
-    #globals.builtins = Builtins.inst
-
-    Utils.merge(globals, flags.extra)
-
-    with cv.set(globals):
-        globals.runner.__expand__()
-        globals.project.__expand__()
-        globals.repo.__expand__()
-        globals.script.__expand__()
-
-        globals.repo.load_stat_db()
-        globals.repo._scripts.append(globals.script)
-        globals.project._repos.append(globals.repo)
-
-    return globals
-
-def init_for_testing(in_file: str, stdout: TextIO, extra_flags: list[str]) -> dict:
-    argv = [f"--project.file={in_file}", *(extra_flags or [])]
-    globals = init(argv, stdout)
-    cv.set(globals)
-    return globals
-
-if __name__ == "__main__":
-    sys.exit(_start())
 
 #endregion
 # ==================================================================================================
