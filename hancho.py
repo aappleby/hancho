@@ -2513,8 +2513,6 @@ class Script:
         self.root : Realpath = "{realpath(dirname(path))}" #type:ignore
         self.dest : Goodpath = "{join(repo.dest, relpath(script.root, repo.root))}" #type:ignore
 
-        assert "Dict" in globals.__builtins__
-
         self._locals   = {}
         self._globals  = globals # All functions declared in the script will bind to this _globals dict.
         self._tasks    = []
@@ -2613,140 +2611,40 @@ class Builtins(Dict):
 
 # endregion
 # ==================================================================================================
-# region Globals
-
-def _load(file : str, is_repo : bool, *args : Any, **kwargs : Any) -> None:
-    # Create new_globals/new_script but do _not_ exec the script yet.
-    new_file   = Realpath(Expander(env.script).expand(file))
-    new_repo   = Repo(new_file) if is_repo else env.repo
-
-    env.repo = new_repo
-    env.script = Script(*args, file = new_file, globals = env.get(), **kwargs)
-
-    # Expand repo/script - *must* be done in new_globals otherwise things break.
-    env.repo.__expand__()
-    env.script.__expand__()
-
-    # Check if the requested script + args is a duplicate.
-    public_stuff = {k:v for k, v in env.script.__dict__.items() if not k.startswith("_")}
-    dedupe_key = Dumper.any_to_key(public_stuff)
-    if dupe := env.project._dedupe.get(dedupe_key, None):
-        env.log.verbose(Log.LIME + f"Deduped {env.script.path}\n")
-        env.script = dupe
-
-    # Script is not a dupe, add it to the project and exec it.
-
-    if is_repo:
-        new_repo.load_stat_db()
-
-    env.project._dedupe[dedupe_key] = env.script
-    new_repo._scripts.append(env.script)
-    if is_repo:
-        env.project._repos.append(new_repo)
-
-    env.log.verbose(Log.ORANGE + f"┌─── Running script {env.script.path}\n")
-    env.script.exec()
-
-def load_script(file : str, *args : Any, **kwargs : Any) -> Script:
-    with env.fork():
-        _load(file, False, *args, **kwargs)
-        return env.script
-
-def load_repo(file : str, *args : Any, **kwargs : Any) -> Script:
-    with env.fork():
-        _load(file, True, *args, **kwargs)
-        return env.script
-
-def start_build() -> int:
-
-    # ------------------------------------
-    # Select the set of tasks to run.
-
-    if env.project.targets:
-        for target in env.project.targets:
-            # Enable all tasks whose name contains any of the targets
-            for repo in env.project._repos:
-                for task in repo.yield_tasks():
-                    if task.name is not None and target in task.name:
-                        task.queue_task()
-
-    elif env.build.all_targets:
-        for repo in env.project._repos:
-            for task in repo.yield_tasks():
-                task.queue_task()
-
-    else:
-        # Enable all tasks in the top repo
-        for task in env.project._repos[0].yield_tasks():
-            task.queue_task()
-
-    # ------------------------------------
-    # Run the tasks.
-
-    result: int = env.runner.run_tasks()
-
-    # ------------------------------------
-    # Update stat DBs.
-
-    if not env.build.dry_run:
-        for repo in env.project._repos:
-            for task in repo.yield_tasks():
-                if task._complete:
-                    task.update_repo_stat_db()
-            repo.save_stat_db()
-
-    return result
-
-#class Globals(Dict):
-#    def __init__(self, *args : dict[str, Any], **kwargs : Any) -> None:
-#        self.name         = "globals"
-#        self.log          = ___
-#        self.runner       = ___
-#        self.project      = ___
-#        self.build        = ___
-#        self.repo         = ___
-#        self.script       = ___
-#        self.stats        = ___
-#        self.__builtins__ = Builtins()
-#
-#        self.load_script = load_script
-#        self.load_repo   = load_repo
-#        self.start_build = start_build
-#        super().__init__(*args, **kwargs)
+# region Env
 
 class Env:
     """
-    We need to bind the globals object to a contextvar so that when Tasks run inside asyncio, they
-    always see the set of globals they were created with and _not_ globals from some other task/
+    We need to bind the environment to a contextvar so that when Tasks run inside asyncio, they
+    always see the environment they were created with and _not_ environments from some other task/
     script/repo.
-    This class is a trivial wrapper around a contextvar to make accessing global objects easier -
-    instead of only "cv.get().project", "cv.project" also works.
+    This class is a trivial wrapper around a contextvar to make accessing environment objects
+    easier - instead of only "env.get().project", "env.project" also works.
     """
     def __init__(self) -> None:
-        g = Dict()
-        g.name         = "globals"
-        g.log          = ___
-        g.runner       = ___
-        g.project      = ___
-        g.build        = ___
-        g.repo         = ___
-        g.script       = ___
-        g.stats        = ___
-        g.__builtins__ = Builtins()
+        env = Dict(
+            name         = "env",
+            log          = ___,
+            runner       = ___,
+            project      = ___,
+            build        = ___,
+            repo         = ___,
+            script       = ___,
+            stats        = ___,
+            __builtins__ = Builtins(),
+            load_script = Env.load_script,
+            load_repo   = Env.load_repo,
+            start_build = Env.start_build,
+        )
 
-        g.load_script = load_script
-        g.load_repo   = load_repo
-        g.start_build = start_build
-
-        cv : contextvars.ContextVar[Dict] = contextvars.ContextVar("globals")
-        cv.set(g)
-        super().__setattr__("_cv", cv)
+        super().__setattr__("_cv", contextvars.ContextVar("env"))
+        self.set(env)
 
     def get(self) -> Dict:
         return self._cv.get()
 
-    def set(self, globals : Dict) -> contextvars.Token[Dict]:
-        return self._cv.set(globals)
+    def set(self, env : Dict) -> contextvars.Token[Dict]:
+        return self._cv.set(env)
 
     def __setattr__(self, key : str, val : Any) -> None:
         self._cv.get()[key] = val
@@ -2767,6 +2665,94 @@ class Env:
         new_globals = self._cv.get().fork(*args, **kwargs)
         return self._cv.set(new_globals)
 
+    @staticmethod
+    def _load(file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
+        # Create new_globals/new_script but do _not_ exec the script yet.
+        new_file   = Realpath(Expander(env.script).expand(file))
+        new_repo   = Repo(new_file) if is_repo else env.repo
+
+        env.repo = new_repo
+        env.script = Script(*args, file = new_file, globals = env.get(), **kwargs)
+
+        # Expand repo/script - *must* be done in new_globals otherwise things break.
+        env.repo.__expand__()
+        env.script.__expand__()
+
+        # Check if the requested script + args is a duplicate.
+        public_stuff = {k:v for k, v in env.script.__dict__.items() if not k.startswith("_")}
+        dedupe_key = Dumper.any_to_key(public_stuff)
+        if dupe := env.project._dedupe.get(dedupe_key, None):
+            env.log.verbose(Log.LIME + f"Deduped {env.script.path}\n")
+            env.script = dupe
+            return dupe
+
+        # Script is not a dupe, add it to the project and exec it.
+
+        if is_repo:
+            new_repo.load_stat_db()
+
+        env.project._dedupe[dedupe_key] = env.script
+        new_repo._scripts.append(env.script)
+        if is_repo:
+            env.project._repos.append(new_repo)
+
+        env.log.verbose(Log.ORANGE + f"┌─── Running script {env.script.path}\n")
+        env.script.exec()
+        return env.script
+
+    @staticmethod
+    def load_script(file : str, *args : Any, **kwargs : Any) -> Script:
+        with env.fork():
+            Env._load(file, False, *args, **kwargs)
+            return env.script
+
+    @staticmethod
+    def load_repo(file : str, *args : Any, **kwargs : Any) -> Script:
+        with env.fork():
+            Env._load(file, True, *args, **kwargs)
+            return env.script
+
+    @staticmethod
+    def start_build() -> int:
+
+        # ------------------------------------
+        # Select the set of tasks to run.
+
+        if env.project.targets:
+            for target in env.project.targets:
+                # Enable all tasks whose name contains any of the targets
+                for repo in env.project._repos:
+                    for task in repo.yield_tasks():
+                        if task.name is not None and target in task.name:
+                            task.queue_task()
+
+        elif env.build.all_targets:
+            for repo in env.project._repos:
+                for task in repo.yield_tasks():
+                    task.queue_task()
+
+        else:
+            # Enable all tasks in the top repo
+            for task in env.project._repos[0].yield_tasks():
+                task.queue_task()
+
+        # ------------------------------------
+        # Run the tasks.
+
+        result: int = env.runner.run_tasks()
+
+        # ------------------------------------
+        # Update stat DBs.
+
+        if not env.build.dry_run:
+            for repo in env.project._repos:
+                for task in repo.yield_tasks():
+                    if task._complete:
+                        task.update_repo_stat_db()
+                repo.save_stat_db()
+
+        return result
+
 env = Env()
 
 # endregion
@@ -2782,7 +2768,7 @@ def main() -> int:
     # Build everything
 
     time_a = time.perf_counter()
-    result = start_build()
+    result = Env.start_build()
     time_b = time.perf_counter()
     env.log.verbose(text=Log.DBLUE + f"Build took {time_b - time_a:8.6f} seconds\n")
 
@@ -2823,7 +2809,6 @@ def init(argv : list[str], stdout : TextIO) -> Dict:
     file = flags.project.get('file', "build.hancho")
 
     env.log = Log(flags.log)
-
     env.log.verbose(Log.GRAY3 + f"Command line : {" ".join(sys.argv)}\n")
     env.log.verbose(Log.GRAY3 + "Verbose mode on\n")
     env.log.debug  (Log.GRAY3 + "Debug mode on\n")
@@ -2835,7 +2820,6 @@ def init(argv : list[str], stdout : TextIO) -> Dict:
     env.repo    = Repo(file = file)
     env.script  = Script(file = file, globals = env.get())
     env.stats   = Stats()
-    #cv.builtins = Builtins.inst
 
     Utils.merge(env.get(), flags.extra)
 
@@ -2850,7 +2834,7 @@ def init(argv : list[str], stdout : TextIO) -> Dict:
 
     return env.get()
 
-def init_for_testing(in_file: str, stdout: TextIO, extra_flags: list[str]) -> dict:
+def init_for_testing(in_file: str, stdout: TextIO, extra_flags: list[str]) -> Dict:
     argv = [f"--project.file={in_file}", *(extra_flags or [])]
     init(argv, stdout)
     return env.get()

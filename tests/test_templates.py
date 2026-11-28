@@ -11,7 +11,7 @@ import hancho
 class TestTemplates(unittest.TestCase):
 
     def setUp(self, *args : Any) -> None:
-        self.globals = hancho.init_for_testing(
+        self.env = hancho.init_for_testing(
             in_file = __file__,
             stdout = sys.stdout,
             extra_flags = [
@@ -21,7 +21,7 @@ class TestTemplates(unittest.TestCase):
                 *args
             ],
         )
-        self.script = self.globals['script']
+        self.script = self.env.script
 
     def test_basic_eval(self) -> None:
         d = hancho.Dict(a = 1, b = 2)

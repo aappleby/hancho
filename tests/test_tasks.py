@@ -53,7 +53,7 @@ class TestTasks(unittest.TestCase):
         else:
             self.stdout = sys.stdout
 
-        self.globals = hancho.init_for_testing(
+        self.env = hancho.init_for_testing(
             in_file = __file__,
             stdout = self.stdout,
             extra_flags = [
@@ -65,12 +65,12 @@ class TestTasks(unittest.TestCase):
                 *args
             ],
         )
-        self.script = self.globals['script']
-        self.log   = self.globals['log']
-        self.stats = self.globals['stats']
+        self.script = self.env.script
+        self.log   = self.env.log
+        self.stats = self.env.stats
 
     def run_tasks(self, expected : int) -> None:
-        result: int = hancho.start_build()
+        result: int = hancho.Env.start_build()
         self.assertEqual(result, expected)
 
     def test_trivial(self) -> None:
