@@ -71,7 +71,7 @@ class TestTasks(unittest.TestCase):
         self.stats = self.env.stats
 
     def run_tasks(self, expected : int) -> None:
-        result: int = hancho.Env.start_build()
+        result: int = hancho.Builtins.start_build()
         self.assertEqual(result, expected)
 
     def test_trivial(self) -> None:

@@ -1699,6 +1699,9 @@ class Runner:
 # region Project
 
 class Project:
+    """
+    Top level of the project->repo->script->task tree.
+    """
     def __init__(self, *args : dict[str, Any], file : str, **kwargs : Any) -> None:
         self.name : str          = "project@" + Path.basename(file)
         self.file : str          = file
@@ -1714,7 +1717,6 @@ class Project:
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
-
 
 # endregion
 # ==================================================================================================
@@ -1858,7 +1860,7 @@ class Repo:
         else:
             self._stat_db[file] = new_stat
 
-    def stat_changed2(self, file : Realpath) -> str | None:
+    def stat_changed(self, file : Realpath) -> str | None:
         if file not in self._stat_db:
             return f"Stat missing for {file}"
 
@@ -2287,7 +2289,7 @@ class Task:
             if not Path.isfile(file):
                 return f"File missing: {file!r}"
             file = Realpath(file)
-            if reason := env.repo.stat_changed2(file):
+            if reason := env.repo.stat_changed(file):
                 return reason
 
         for file in Utils.leaves(self._out_files):
@@ -2395,6 +2397,8 @@ class Task:
 # endregion
 # ==================================================================================================
 # region Script
+
+# FIXME can we make it clearer that hancho.env == script.globals()
 
 class Script:
     """
@@ -2514,62 +2518,10 @@ class Builtins(Dict):
         self.realpath = lambda x : Realpath(x)
         self.goodpath = lambda x : Goodpath(x)
 
-# endregion
-# ==================================================================================================
-# region Env
+        self.load_script = Builtins.load_script
+        self.load_repo   = Builtins.load_repo
+        self.start_build = Builtins.start_build
 
-class Env:
-    """
-    This class is a trivial wrapper around a contextvar to make accessing environment objects
-    easier - instead of only "env.get().project", "env.project" also works.
-
-    We bind the environment to a contextvar so that when Tasks run inside asyncio, they always see
-    the environment they were created with and _not_ environments from some other task/script/repo.
-    """
-    def __init__(self) -> None:
-        env = Dict(
-            name        = "env",
-            log         = ___,
-            runner      = ___,
-            project     = ___,
-            build       = ___,
-            repo        = ___,
-            script      = ___,
-            stats       = ___,
-            stdout      = sys.stdout,
-            builtins    = Builtins(),
-            load_script = Env.load_script,
-            load_repo   = Env.load_repo,
-            start_build = Env.start_build,
-        )
-
-        super().__setattr__("_cv", contextvars.ContextVar("env"))
-        self.set(env)
-
-    def get(self) -> Dict:
-        return self._cv.get()
-
-    def set(self, env : Dict) -> contextvars.Token[Dict]:
-        return self._cv.set(env)
-
-    def __setattr__(self, key : str, val : Any) -> None:
-        self._cv.get()[key] = val
-
-    def __getattr__(self, key : str) -> Any:
-        try:
-            return self.__getitem__(key)
-        except KeyError as err:
-            raise AttributeError(f"key '{key}' not in env") from err
-
-    def __getitem__(self, key : str) -> bool:
-        return self._cv.get()[key]
-
-    def __contains__(self, key : str) -> bool:
-        return key in self._cv.get()
-
-    def fork(self) -> contextvars.Token:
-        new_globals = self._cv.get().fork()
-        return self._cv.set(new_globals)
 
     @staticmethod
     def _load(raw_file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
@@ -2603,13 +2555,13 @@ class Env:
     @staticmethod
     def load_script(file : str, *args : Any, **kwargs : Any) -> Script:
         with env.fork():
-            Env._load(file, False, *args, **kwargs)
+            Builtins._load(file, False, *args, **kwargs)
             return env.script
 
     @staticmethod
     def load_repo(file : str, *args : Any, **kwargs : Any) -> Script:
         with env.fork():
-            Env._load(file, True, *args, **kwargs)
+            Builtins._load(file, True, *args, **kwargs)
             return env.script
 
     @staticmethod
@@ -2652,6 +2604,63 @@ class Env:
                 repo.save_stat_db()
 
         return result
+
+# endregion
+# ==================================================================================================
+# region Env
+
+class Env:
+    """
+    This class is a trivial wrapper around a contextvar to make accessing environment objects
+    easier - instead of only "env.get().project", "env.project" also works.
+
+    We bind the environment to a contextvar so that when Tasks run inside asyncio, they always see
+    the environment they were created with and _not_ environments from some other task/script/repo.
+
+    Inside a script, the current env is visible in globals().
+    """
+
+    def __init__(self) -> None:
+        env = Dict(
+            name        = "env",
+            log         = ___,
+            runner      = ___,
+            project     = ___,
+            build       = ___,
+            repo        = ___,
+            script      = ___,
+            stats       = ___,
+            stdout      = sys.stdout,
+            builtins    = Builtins(),
+        )
+
+        super().__setattr__("_cv", contextvars.ContextVar("env"))
+        self.set(env)
+
+    def get(self) -> Dict:
+        return self._cv.get()
+
+    def set(self, env : Dict) -> contextvars.Token[Dict]:
+        return self._cv.set(env)
+
+    def __setattr__(self, key : str, val : Any) -> None:
+        self._cv.get()[key] = val
+
+    def __getattr__(self, key : str) -> Any:
+        try:
+            return self.__getitem__(key)
+        except KeyError as err:
+            raise AttributeError(f"key '{key}' not in env") from err
+
+    def __getitem__(self, key : str) -> bool:
+        return self._cv.get()[key]
+
+    def __contains__(self, key : str) -> bool:
+        return key in self._cv.get()
+
+    def fork(self) -> contextvars.Token:
+        new_globals = self._cv.get().fork()
+        return self._cv.set(new_globals)
 
 env = Env()
 
@@ -2703,7 +2712,7 @@ def main() -> int:
     # Build everything
 
     time_a = time.perf_counter()
-    result = Env.start_build()
+    result = Builtins.start_build()
     time_b = time.perf_counter()
     env.log.verbose(text=Log.DBLUE + f"Build took {time_b - time_a:8.6f} seconds\n")
 
