@@ -42,13 +42,12 @@ import textwrap
 import time
 import traceback
 from collections import Counter, abc
-from collections.abc import Generator, ItemsView, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import chdir, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from itertools import product
 from types import CodeType, FunctionType, GeneratorType, ModuleType, NoneType
 from typing import (
-    TYPE_CHECKING,
     Any,
     ClassVar,
     Concatenate,
@@ -192,8 +191,6 @@ class Utils:
             elif Utils.is_list(branch):
                 for b in branch:
                     yield from Utils.leaves(b)
-            # Note that we do _not_ traverse into classes that _inherit_ from dict/Dict, only
-            # into actual dict/Dicts.
             elif Utils.is_dict(branch):
                 for b in branch.values():
                     yield from Utils.leaves(b)
@@ -333,14 +330,19 @@ class Utils:
 
     @staticmethod
     def merge(
-        lhs : dict,
-        rhs : dict,
+        lhs : Any,
+        rhs : Any,
         *,
         merge_mappings: bool = True,
         merge_sequences: bool = True,
         keep_lhs: bool = True,
         keep_rhs: bool = True,
     ) -> Any:
+        if not Utils.is_dict(lhs):
+            lhs = lhs.__dict__
+        if not Utils.is_dict(rhs):
+            rhs = rhs.__dict__
+
         lkeys = lhs.keys()
         rkeys = rhs.keys()
 
@@ -370,7 +372,7 @@ class Utils:
         return lhs
 
     @staticmethod
-    def merge_all(lhs : dict[str, Any] | Dict, *args : dict[str, Any] | Dict, **kwargs : Any) -> None:
+    def merge_all(lhs : Any, *args : Any, **kwargs : Any) -> None:
         for rhs in (*args, kwargs):
             Utils.merge(lhs, rhs)
 
@@ -381,7 +383,7 @@ class Utils:
     # compile_cpp.fill(...), "out_bin" does not get added to compile_cpp.
 
     @staticmethod
-    def fill_all(lhs : dict[str, Any], *args : dict[str, Any], **kwargs : Any) -> None:
+    def fill_all(lhs : Any, *args : Any, **kwargs : Any) -> None:
         for rhs in (*args, kwargs):
             Utils.merge(lhs, rhs, keep_rhs = False)
 
@@ -419,14 +421,13 @@ class Dict(dict):
         return ex.expand(template)
 
     def fill(self, *args : dict[str, Any], **kwargs : Any) -> Dict:
-        result = type(self)()
-        Utils.merge(result, self)
+        result = self.fork()
         for rhs in (*args, kwargs):
             Utils.merge(result, rhs, keep_rhs = False)
         return result
 
     def fork(self, *args : dict[str, Any], **kwargs : Any) -> Dict:
-        return Dict(self, *args, **kwargs)
+        return type(self)(self, *args, **kwargs)
 
 # ====================================
 # A Tool is just a callable alias for Dict to make build scripts more readable.
@@ -481,30 +482,13 @@ class Log:
         self.color     : bool   = True
         self.timestamp : bool   = True
         self.width     : int    = shutil.get_terminal_size().columns
-        self.stdout    : TextIO = sys.stdout
-        Utils.merge_all(self.__dict__, *args, **kwargs)
+        Utils.merge_all(self, *args, **kwargs)
 
         self._level_int     : int        = getattr(Log, self.level.upper())
         self._time_origin   : float      = time.perf_counter()
         self._indent_stack  : list[str]  = []
         self._line_buffer   : str        = ""
         self._match_escapes : re.Pattern[str] = re.compile(r"(\x1B.*?m)")
-        self._stdout : TextIO
-
-        if isinstance(self.stdout, str):
-            self._stdout = open(str(self.stdout), "w")  # noqa: SIM115
-        elif isinstance(self.stdout, io.TextIOBase):
-            self._stdout = self.stdout
-        else:
-            raise ValueError(f"Don't know how to use {self.stdout} as an output")
-
-    def expand(self) -> None:
-        ex = Expander(self)
-        for key, old_val in self.__dict__.items():
-            if Utils.is_expandable(old_val):
-                new_val = ex.expand(old_val)
-                assert not Utils.is_expandable(new_val)
-                self.__dict__[key] = new_val
 
     def indent(self, ansi_color : str = RESET) -> None:
         self._indent_stack.append(ansi_color)
@@ -583,7 +567,7 @@ class Log:
                 _ = self.width
                 self._line_buffer = self._clip_printable(self._line_buffer, self.width)
 
-            self._stdout.write(self._line_buffer)
+            env.stdout.write(self._line_buffer)
             self._line_buffer = ""
 
     def _clip_printable(self, text : str, width : int) -> str:
@@ -898,7 +882,7 @@ def parse_flags(*argv : str) -> Flags:
     parser.add_argument("--log.color",         type=str_to_bool,    help = "Colorize output")
     parser.add_argument("--log.timestamp",     type=str_to_bool,    help = "Timestamp each log line")
     parser.add_argument("--log.width",         type=int,            help = "Max width (in characters) of the log if not wrapping lines")
-    parser.add_argument("--log.stdout",        type=str,            help = "Redirect the log's output to this filename")
+    #parser.add_argument("--log.stdout",        type=str,            help = "Redirect the log's output to this filename")
 
     # FIXME test -C
 
@@ -1001,8 +985,8 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
     """
 
     def __init__(self, object : Any) -> None:
-        self.expand_scope: dict = object if Utils.is_dict(object) else object.__dict__
         self.expand_object: Any = object
+        self.expand_dict: dict = object if Utils.is_dict(object) else object.__dict__
 
     # ====================================
     # Expander _must_ implement __getattr__ so that macros like "{script.foo}" work.
@@ -1088,6 +1072,15 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             return Expander(result)
 
         return result
+
+    @staticmethod
+    def expand_all(obj : Any) -> None:
+        ex = Expander(obj)
+        for key, old_val in obj.__dict__.items():
+            if Utils.is_expandable(old_val):
+                new_val = ex.expand(old_val)
+                assert not Utils.is_expandable(new_val)
+                obj.__dict__[key] = new_val
 
     # ==============================================================================================
     # Hancho's template expansions can cause infinite loops, so we need some simple complexity
@@ -1611,13 +1604,15 @@ class Runner:
         self.max_jobs : int   = "{build.max_jobs}"   #type:ignore
         self.max_errors : int = "{build.max_errors}" #type:ignore
 
-    def expand(self) -> None:
+    def expand2(self) -> None:
         ex = Expander(self)
         for key, old_val in self.__dict__.items():
             if Utils.is_expandable(old_val):
                 new_val = ex.expand(old_val)
                 assert not Utils.is_expandable(new_val)
                 self.__dict__[key] = new_val
+
+    def init(self) -> None:
         self._core_sem  : asyncio.Semaphore = asyncio.Semaphore(self.max_jobs)
         self._core_lock : asyncio.Lock = asyncio.Lock()
         self._aio_done_queue : asyncio.Queue = asyncio.Queue()
@@ -1729,14 +1724,6 @@ class Project:
 
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
-    def expand(self) -> None:
-        ex = Expander(self)
-        for key, old_val in self.__dict__.items():
-            if Utils.is_expandable(old_val):
-                new_val = ex.expand(old_val)
-                assert not Utils.is_expandable(new_val)
-                self.__dict__[key] = new_val
-
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
 
@@ -1789,14 +1776,6 @@ class Repo:
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
-
-    def expand(self) -> None:
-        ex = Expander(self)
-        for key, old_val in self.__dict__.items():
-            if Utils.is_expandable(old_val):
-                new_val = ex.expand(old_val)
-                assert not Utils.is_expandable(new_val)
-                self.__dict__[key] = new_val
 
     def load_stat_db(self) -> None:
         if Path.isfile(self.stat_db_path):
@@ -1957,14 +1936,13 @@ class Task:
                 self.__dict__[k] = ex.expand(v)
 
         # ----------------------------------------
-        # Private fields
 
         # Add all input fields that are tasks to _in_tasks so we can await them later.
         in_tasks = []
-        for v in self.__dict__.values():
-            for x in Utils.leaves(v):
-                if isinstance(x, Task):
-                    in_tasks.append(x)
+        for leaf in Utils.leaves(self.__dict__):
+            if isinstance(leaf, Task):
+                in_tasks.append(leaf)
+
         self._in_tasks = in_tasks
 
         # These two have to be dicts so that downstream tasks can pick named outputs from it if
@@ -2004,17 +1982,6 @@ class Task:
 
     def __getattr__(self, key : str) -> Any:
         return getattr(self, key)
-
-    def get_dict(self) -> dict:
-        return self.__dict__
-
-    def expand(self) -> None:
-        ex = Expander(self)
-        for key, old_val in self.__dict__.items():
-            if Utils.is_expandable(old_val):
-                new_val = ex.expand(old_val)
-                assert not Utils.is_expandable(new_val)
-                self.__dict__[key] = new_val
 
     def __copy__(self) -> NoReturn:
         # Tasks must _not_ be copied or we'll hit the "Multiple tasks generate file X" checks.
@@ -2468,14 +2435,6 @@ class Script:
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
 
-    def expand(self) -> None:
-        ex = Expander(self)
-        for key, old_val in self.__dict__.items():
-            if Utils.is_expandable(old_val):
-                new_val = ex.expand(old_val)
-                assert not Utils.is_expandable(new_val)
-                self.__dict__[key] = new_val
-
     def __getattr__(self, key : str) -> Any:
         """
         Script.attribute name resolution goes self -> locals -> globals -> builtins.
@@ -2589,6 +2548,7 @@ class Env:
             repo        = ___,
             script      = ___,
             stats       = ___,
+            stdout      = sys.stdout,
             builtins    = Builtins(),
             load_script = Env.load_script,
             load_repo   = Env.load_repo,
@@ -2628,10 +2588,10 @@ class Env:
         real_file = Realpath(Expander(env.script).expand(raw_file))
 
         env.repo = Repo(real_file) if is_repo else env.repo
-        env.repo.expand()
+        Expander.expand_all(env.repo)
 
         env.script = Script(*args, file=real_file, globals=env.get(), builtins=env.builtins, **kwargs)
-        env.script.expand()
+        Expander.expand_all(env.script)
 
         # Check if the requested script + args is a duplicate.
         public_stuff = {k:v for k, v in env.script.__dict__.items() if not k.startswith("_")}
@@ -2711,11 +2671,8 @@ env = Env()
 # ==================================================================================================
 # region main
 
-# FIXME make stdout a field in env?
-
 def init(argv : list[str], stdout : TextIO) -> None:
     flags = parse_flags(*argv)
-    flags.log.stdout = stdout
 
     file = flags.project.get('file', "build.hancho")
 
@@ -2731,13 +2688,16 @@ def init(argv : list[str], stdout : TextIO) -> None:
     env.repo    = Repo(file = file)
     env.script  = Script(file = file, globals = env.get(), builtins = env.builtins)
     env.stats   = Stats()
+    env.stdout  = stdout
 
     Utils.merge(env.get(), flags.extra)
 
-    env.runner.expand()
-    env.project.expand()
-    env.repo.expand()
-    env.script.expand()
+    Expander.expand_all(env.runner)
+    Expander.expand_all(env.project)
+    Expander.expand_all(env.repo)
+    Expander.expand_all(env.script)
+
+    env.runner.init()
 
     env.repo.load_stat_db()
     env.repo._scripts.append(env.script)
@@ -2805,4 +2765,3 @@ if __name__ == "__main__":
 
 #endregion
 # ==================================================================================================
-

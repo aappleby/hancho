@@ -5,7 +5,6 @@ from typing import Any
 import hancho
 
 # FIXME test fill()
-# FIXME add public/private tests
 
 # --------------------------------------------------------------------------------------------------
 

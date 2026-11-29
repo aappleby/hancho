@@ -3,15 +3,11 @@
 # FIXME We probably don't need to completely rebuild the stat db in post_build
 # FIXME Do we want to re-enable rel'ing all in_/out_ paths?
 # FIXME Can we build examples/tutorial from examples/tutorial and also matcheroni/ and have it work somehow?
-# FIXME tests for the various tools in tools/*
+# FIXME tests for the various tools in tools/tools_(base|*).hancho
 # FIXME need an example that drives Hancho through hancho.main()
-# FIXME why is text during the dirty run in go.py orange?
 
 # FIXME We should probably migrate path manipulation to pathlib.Path, even if we convert to/from
 #       strings. It'll save us string concat debugging.
-
-# FIXME merging lists concats, merging tuples replaces
-# FIXME dicts stringify into lists of keys, tasks resolve to dicts of their outputs
 
 00 - How to download and run Hancho, Trivial .hancho example
 01 - Example with {in_src} and {out_obj}
