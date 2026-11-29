@@ -387,68 +387,6 @@ class Utils:
 
 # endregion
 # ==================================================================================================
-# region ScopeMixin
-
-class ScopeMixin:
-    """
-    Implements various helper functions and dunders so that we don't duplicate this in every class
-    that's part of our global scope / that can be used in template expansion.
-    """
-
-    # Expand all expandables at the top level of this scope.
-    def expand(self) -> None:
-        ex = Expander(self)
-        for key, old_val in self.items():
-            if Utils.is_expandable(old_val):
-                new_val = ex.expand(old_val)
-                assert not Utils.is_expandable(new_val)
-                self.__dict__[key] = new_val
-
-    def get_dict(self) -> dict:
-        return self.__dict__
-
-    # ----------------------------------------
-    # abc.MutableMapping
-
-    def __getitem__(self, key : str) -> Any:
-        result = self.__dict__.get(key, ___)
-        if result is ___:
-            raise KeyError(key)
-        return result
-
-    def __setitem__(self, key : str, val : Any) -> None:
-        self.__dict__[key] = val
-
-    def __delitem__(self, key : str) -> None:
-        del self.__dict__[key]
-
-    def __iter__(self) -> abc.Iterator[Any]:
-        return self.__dict__.__iter__()
-
-    def __len__(self) -> int:
-        return len(self.__dict__)
-
-    def items(self) -> ItemsView[str, Any]:
-        return self.__dict__.items()
-
-    def __contains__(self, key : str) -> bool:
-        return key in self.__dict__
-
-    # ----------------------------------------
-    # We don't want the type checker to see this or it will stop type-checking attributes
-
-    if not TYPE_CHECKING:
-        def __getattr__(self, key : str) -> Any:
-            result = self.__dict__.get(key, ___)
-            if result is ___:
-                raise AttributeError(key)
-            return result
-
-    def __setattr__(self, key : str, val : Any) -> None:
-        self.__setitem__(key, val)
-
-# endregion
-# ==================================================================================================
 # region Dict/Tool
 
 class Dict(dict):
@@ -1042,6 +980,8 @@ def parse_flags(*argv : str) -> Flags:
 # endregion
 # ==================================================================================================
 # region Expander
+
+# FIXME Does this still need tweaking so we can use any object as the scope?
 
 class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in eval()
     """
@@ -1806,6 +1746,10 @@ class Project:
 # region Build
 
 class Build:
+    """
+    Configuration for the current build target.
+    """
+
     def __init__(self, *args : dict[str, Any], **kwargs : Any) -> None:
         self.name : str         = "build"
         self.dir : str          = "build"
@@ -2500,8 +2444,7 @@ class Task:
 class Script:
     """
     The Script class holds the self/local/globals/builtin scopes we use when exec()ing the script.
-    Any extra args passed into hancho.load(*args, **kwargs) are attached to the script global
-    context.
+    Any extra args passed into hancho.load(*args, **kwargs) are attached to script.__dict__.
 
     Script is not a types.ModuleType, but it still works fine as one. Making it a ModuleType is a
     bit annoying to work with.
@@ -2583,6 +2526,11 @@ class Script:
 # region Builtins
 
 class Builtins(Dict):
+    """
+    Hancho manages its own set of builtins, which is just the default Python builtins plus all the
+    helper methods and classes that Hancho scripts need.
+    """
+
     def __init__(self) -> None:
         Utils.merge(self, _builtins.__dict__)
 
@@ -2625,11 +2573,11 @@ class Builtins(Dict):
 
 class Env:
     """
-    We need to bind the environment to a contextvar so that when Tasks run inside asyncio, they
-    always see the environment they were created with and _not_ environments from some other task/
-    script/repo.
     This class is a trivial wrapper around a contextvar to make accessing environment objects
     easier - instead of only "env.get().project", "env.project" also works.
+
+    We bind the environment to a contextvar so that when Tasks run inside asyncio, they always see
+    the environment they were created with and _not_ environments from some other task/script/repo.
     """
     def __init__(self) -> None:
         env = Dict(
@@ -2676,13 +2624,13 @@ class Env:
         return self._cv.set(new_globals)
 
     @staticmethod
-    def _load(file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
-        new_file   = Realpath(Expander(env.script).expand(file))
+    def _load(raw_file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
+        real_file = Realpath(Expander(env.script).expand(raw_file))
 
-        env.repo   = Repo(new_file) if is_repo else env.repo
+        env.repo = Repo(real_file) if is_repo else env.repo
         env.repo.expand()
 
-        env.script = Script(*args, file=new_file, globals=env.get(), builtins=env.builtins, **kwargs)
+        env.script = Script(*args, file=real_file, globals=env.get(), builtins=env.builtins, **kwargs)
         env.script.expand()
 
         # Check if the requested script + args is a duplicate.
@@ -2796,6 +2744,9 @@ def init(argv : list[str], stdout : TextIO) -> None:
     env.project._repos.append(env.repo)
 
 def main() -> int:
+    # ------------------------------------
+    # Init env and load script
+
     init(sys.argv, sys.stdout)
     env.log.verbose(Log.ORANGE + f"┌─── Running top script {env.script.path}\n")
     env.script.exec()
