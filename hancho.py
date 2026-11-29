@@ -2496,9 +2496,6 @@ class Builtins(Dict):
         self.getcwd   = os.getcwd
         self.dprint   = dprint
         self.dump     = Dumper.dprint
-        self.Goodpath = Goodpath
-        self.Realpath = Realpath
-
         self.run_cmd  = Utils.run_cmd
         self.weave    = Utils.weave
         self.leaves   = Utils.leaves
@@ -2521,7 +2518,6 @@ class Builtins(Dict):
         self.load_script = Builtins.load_script
         self.load_repo   = Builtins.load_repo
         self.start_build = Builtins.start_build
-
 
     @staticmethod
     def _load(raw_file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
@@ -2695,14 +2691,13 @@ def init(argv : list[str], stdout : TextIO) -> None:
     Expander.expand_all(env.script)
 
     env.runner.init()
-
     env.repo.load_stat_db()
     env.repo._scripts.append(env.script)
     env.project._repos.append(env.repo)
 
 def main() -> int:
     # ------------------------------------
-    # Init env and load script
+    # Init env and load top script
 
     init(sys.argv, sys.stdout)
     env.log.verbose(Log.ORANGE + f"┌─── Running top script {env.script.path}\n")
