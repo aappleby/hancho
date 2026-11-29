@@ -60,7 +60,7 @@ from typing import (
 
 # endregion
 # ==================================================================================================
-# region Constants and globals
+# region Constants and types
 
 sys.modules["hancho"] = sys.modules[__name__]
 sys.modules["hancho"].path = __file__ # type: ignore
@@ -827,7 +827,7 @@ class Flags(Dict):
 def parse_flags(*argv : str) -> Flags:
     """
     Command-line flag handling. The argparse library handles known flags, but the user can also
-    use arbitrary "--foo.bar.baz=12" flags as well, which will turn into cv_globals.foo.bar.baz.
+    use arbitrary "--foo.bar.baz=12" flags as well, which will turn into env.foo.bar.baz.
     """
 
     flags = Flags()
@@ -1028,13 +1028,13 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         # "global" scope
         self.trace_up(cursor, env.get(), "get", key)
-        if key in env:
-            return env[key]
+        if key in env.get():
+            return env.get()[key]
 
         # "builtins" scope
-        self.trace_up(cursor, env.builtins, "get", key)
-        if key in env.builtins:
-            return env.builtins[key]
+        self.trace_up(cursor, builtins, "get", key)
+        if key in builtins:
+            return builtins[key]
 
         raise KeyError(key)
 
@@ -1228,7 +1228,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
         return Expander.SplitCount(literals = literals, macros = macros)
 
     def trace_start(self, scope : Any, action : str, arg : Any) -> None: #pragma: no cover
-        if 'log' not in env: return
+        #if 'log' not in env: return
         if env.log._level_int > Log.TRACE: return
 
         scope_tag    = Utils.instance_tag(scope)
@@ -1259,7 +1259,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             env.log.indent(indent_color)
 
     def trace_up(self, scope : Any, up : Any, action : str, arg : str) -> None: #pragma: no cover
-        if 'log' not in env: return
+        #if 'log' not in env: return
         if env.log._level_int > Log.TRACE: return
 
         up_tag    = Utils.instance_tag(up)
@@ -1269,7 +1269,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
         env.log.trace(f"{up_color}^{up_tag}.{action_color}{action}({arg}){Log.RESET}\n")
 
     def trace_end(self, scope : Any, action : str, arg : Any, result : Any) -> None: #pragma: no cover
-        if 'log' not in env: return
+        #if 'log' not in env: return
         if env.log._level_int > Log.TRACE: return
 
         scope_tag    = Utils.instance_tag(scope)
@@ -2398,18 +2398,16 @@ class Task:
 # ==================================================================================================
 # region Script
 
-# FIXME can we make it clearer that hancho.env == script.globals()
-
 class Script:
     """
-    The Script class holds the self/local/globals/builtin scopes we use when exec()ing the script.
+    The Script class holds the self and local scopes we use when exec()ing the script.
     Any extra args passed into hancho.load(*args, **kwargs) are attached to script.__dict__.
 
     Script is not a types.ModuleType, but it still works fine as one. Making it a ModuleType is a
     bit annoying to work with.
     """
 
-    def __init__(self : Script, *args : dict[str, Any], file : str, globals : Dict, builtins : Dict, **kwargs : Any) -> None:
+    def __init__(self : Script, *args : dict[str, Any], file : str, **kwargs : Any) -> None:
         self.name : str      = "script@" + Path.basename(file)
         self.file : str      = file
         self.path : Realpath = "{realpath(file)}" #type:ignore
@@ -2417,8 +2415,6 @@ class Script:
         self.dest : Goodpath = "{join(repo.dest, relpath(script.root, repo.root))}" #type:ignore
 
         self._locals   = {}
-        self._globals  = globals
-        self._builtins = builtins
         self._tasks    = []
 
         # FIXME we still need a test for load(script, test_these_script_args, and_also_these)
@@ -2429,27 +2425,26 @@ class Script:
 
     def __getattr__(self, key : str) -> Any:
         """
-        Script.attribute name resolution goes self -> locals -> globals -> builtins.
+        Script.attribute name resolution goes self -> locals -> globals (env) -> builtins.
         """
         if key in self.__dict__:
             return self.__dict__[key]
         elif key in self._locals:
             return self._locals[key]
-        elif key in self._globals:
-            return self._globals[key]
-        elif key in self._builtins:
-            return self._builtins[key]
+        elif key in env.get():
+            return env.get()[key]
+        elif key in builtins:
+            return builtins[key]
         else:
             raise AttributeError(key)
 
     def exec(self) -> None:
         """
-        Run the actual code inside the script with the globals contextvar bound to self._globals.
+        Run the actual code inside the script, then merge the script's locals into the env.
         """
 
         with (
-            env.set(self._globals),
-            self._globals.log.indenter(Log.VERBOSE, Log.ORANGE),
+            env.log.indenter(Log.VERBOSE, Log.ORANGE),
             chdir(self.root),
             open(str(self.path), encoding="utf-8") as file,
         ):
@@ -2460,17 +2455,17 @@ class Script:
             # add the default one to the dict. To stop that, we add __builtins__ ourselves and then
             # remove it when the script is done.
 
-            self._globals.__builtins__ = self.builtins
+            env.get().__builtins__ = builtins
             exec(
                 code,
-                self._globals,
+                env.get(),
                 self._locals
             )
-            del self._globals.__builtins__
+            del env.get().__builtins__
 
             # This merge is _mandatory_, otherwise functions declared in a script cannot see their
             # sibling functions because they do _not_ bind locals(), only globals().
-            Utils.merge(self._globals, self._locals)
+            Utils.merge(env.get(), self._locals)
 
 # endregion
 # ==================================================================================================
@@ -2526,7 +2521,7 @@ class Builtins(Dict):
         env.repo = Repo(real_file) if is_repo else env.repo
         Expander.expand_all(env.repo)
 
-        env.script = Script(*args, file=real_file, globals=env.get(), builtins=env.builtins, **kwargs)
+        env.script = Script(*args, file=real_file, **kwargs)
         Expander.expand_all(env.script)
 
         # Check if the requested script + args is a duplicate.
@@ -2601,6 +2596,8 @@ class Builtins(Dict):
 
         return result
 
+builtins = Builtins()
+
 # endregion
 # ==================================================================================================
 # region Env
@@ -2627,7 +2624,6 @@ class Env:
             script      = ___,
             stats       = ___,
             stdout      = sys.stdout,
-            builtins    = Builtins(),
         )
 
         super().__setattr__("_cv", contextvars.ContextVar("env"))
@@ -2679,7 +2675,7 @@ def init(argv : list[str], stdout : TextIO) -> None:
     env.project = Project(flags.project, file = file)
     env.build   = Build(flags.build)
     env.repo    = Repo(file = file)
-    env.script  = Script(file = file, globals = env.get(), builtins = env.builtins)
+    env.script  = Script(file = file)
     env.stats   = Stats()
     env.stdout  = stdout
 
