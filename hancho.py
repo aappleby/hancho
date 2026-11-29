@@ -30,7 +30,6 @@ import contextvars
 import functools
 import hashlib
 import inspect
-import io
 import json
 import os
 import re
@@ -405,7 +404,7 @@ class Dict(dict):
 
     def __getattr__(self, key : str) -> Any:
         try:
-            return self.__getitem__(key)
+            return self[key]
         except KeyError as err:
             raise AttributeError(key) from err
 
@@ -417,8 +416,7 @@ class Dict(dict):
             Utils.merge(self, k)
 
     def expand(self, template : str) -> Any:
-        ex = Expander(self)
-        return ex.expand(template)
+        return Expander(self).expand(template)
 
     def fill(self, *args : dict[str, Any], **kwargs : Any) -> Dict:
         result = self.fork()
@@ -482,6 +480,7 @@ class Log:
         self.color     : bool   = True
         self.timestamp : bool   = True
         self.width     : int    = shutil.get_terminal_size().columns
+
         Utils.merge_all(self, *args, **kwargs)
 
         self._level_int     : int        = getattr(Log, self.level.upper())
@@ -747,16 +746,11 @@ class Path:
 # ==================================================================================================
 # region Goodpath/Realpath/Literal/Macro/Blocks
 
-"""
-Some string wrappers to help with type checking and reduce redundant abspath()/realpath() calls.
-"""
-
 class Goodpath(str):
     """
     A path string that we know is bash-expanded, home-expanded, and normalized.
     Strings are immutable, if we want to normalize the path we have to do it in __new__.
     """
-
     def __new__(cls, path : str) -> Self:
         if isinstance(path, cls): return path
         path = os.path.expanduser(path)
@@ -765,7 +759,9 @@ class Goodpath(str):
         return super().__new__(cls, path)
 
 class Realpath(Goodpath):
-    """Same as the above, but also resolved. Must refer to an actual file."""
+    """
+    Same as the above, but also resolved. Must refer to an actual file.
+    """
     def __new__(cls, path : str) -> Self:
         if isinstance(path, cls): return path
         path = os.path.expanduser(path)
@@ -1603,14 +1599,6 @@ class Runner:
         self.name : str = "runner"
         self.max_jobs : int   = "{build.max_jobs}"   #type:ignore
         self.max_errors : int = "{build.max_errors}" #type:ignore
-
-    def expand2(self) -> None:
-        ex = Expander(self)
-        for key, old_val in self.__dict__.items():
-            if Utils.is_expandable(old_val):
-                new_val = ex.expand(old_val)
-                assert not Utils.is_expandable(new_val)
-                self.__dict__[key] = new_val
 
     def init(self) -> None:
         self._core_sem  : asyncio.Semaphore = asyncio.Semaphore(self.max_jobs)
