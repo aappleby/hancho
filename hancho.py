@@ -1601,6 +1601,8 @@ class Runner:
         self.max_errors : int = "{build.max_errors}" #type:ignore
 
     def init(self) -> None:
+        Expander.expand_all(self)
+
         self._core_sem  : asyncio.Semaphore = asyncio.Semaphore(self.max_jobs)
         self._core_lock : asyncio.Lock = asyncio.Lock()
         self._aio_done_queue : asyncio.Queue = asyncio.Queue()
@@ -1715,6 +1717,9 @@ class Project:
 
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
+    def init(self) -> None:
+        Expander.expand_all(self)
+
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
 
@@ -1763,6 +1768,9 @@ class Repo:
 
         self._scripts : list[Script] = []
         self._stat_db : dict[str, dict] = {}
+
+    def init(self) -> None:
+        Expander.expand_all(self)
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
@@ -2420,6 +2428,9 @@ class Script:
         # FIXME we still need a test for load(script, test_these_script_args, and_also_these)
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
+    def init(self) -> None:
+        Expander.expand_all(self)
+
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
 
@@ -2519,10 +2530,10 @@ class Builtins(Dict):
         real_file = Realpath(Expander(env.script).expand(raw_file))
 
         env.repo = Repo(real_file) if is_repo else env.repo
-        Expander.expand_all(env.repo)
-
         env.script = Script(*args, file=real_file, **kwargs)
-        Expander.expand_all(env.script)
+
+        env.repo.init()
+        env.script.init()
 
         # Check if the requested script + args is a duplicate.
         public_stuff = {k:v for k, v in env.script.__dict__.items() if not k.startswith("_")}
@@ -2604,8 +2615,8 @@ builtins = Builtins()
 
 class Env:
     """
-    This class is a trivial wrapper around a contextvar to make accessing environment objects
-    easier - instead of only "env.get().project", "env.project" also works.
+    This class is a trivial wrapper around a contextvar to make accessing global environment
+    objects easier - instead of only "env.get().project", "env.project" also works.
 
     We bind the environment to a contextvar so that when Tasks run inside asyncio, they always see
     the environment they were created with and _not_ environments from some other task/script/repo.
@@ -2615,40 +2626,32 @@ class Env:
 
     def __init__(self) -> None:
         env = Dict(
-            name        = "env",
-            log         = ___,
-            runner      = ___,
-            project     = ___,
-            build       = ___,
-            repo        = ___,
-            script      = ___,
-            stats       = ___,
-            stdout      = sys.stdout,
+            name    = "env",
+            log     = ___,
+            runner  = ___,
+            project = ___,
+            build   = ___,
+            repo    = ___,
+            script  = ___,
+            stats   = ___,
+            stdout  = sys.stdout,
         )
+        super().__setattr__("_cv", contextvars.ContextVar("env", default = env))
 
-        super().__setattr__("_cv", contextvars.ContextVar("env"))
-        self.set(env)
+    def __getattr__(self, key : str) -> Any:
+        try:
+            return self._cv.get()[key]
+        except KeyError as err:
+            raise AttributeError(f"key '{key}' not in env") from err
+
+    def __setattr__(self, key : str, val : Any) -> None:
+        self._cv.get()[key] = val
 
     def get(self) -> Dict:
         return self._cv.get()
 
     def set(self, env : Dict) -> contextvars.Token[Dict]:
         return self._cv.set(env)
-
-    def __setattr__(self, key : str, val : Any) -> None:
-        self._cv.get()[key] = val
-
-    def __getattr__(self, key : str) -> Any:
-        try:
-            return self.__getitem__(key)
-        except KeyError as err:
-            raise AttributeError(f"key '{key}' not in env") from err
-
-    def __getitem__(self, key : str) -> bool:
-        return self._cv.get()[key]
-
-    def __contains__(self, key : str) -> bool:
-        return key in self._cv.get()
 
     def fork(self) -> contextvars.Token:
         new_globals = self._cv.get().fork()
@@ -2662,31 +2665,32 @@ env = Env()
 
 def init(argv : list[str], stdout : TextIO) -> None:
     flags = parse_flags(*argv)
+    file  = flags.project.get('file', "build.hancho")
+    log   = Log(flags.log)
 
-    file = flags.project.get('file', "build.hancho")
+    log.verbose(Log.GRAY3 + f"Command line : {" ".join(sys.argv)}\n")
+    log.verbose(Log.GRAY3 + "Verbose mode on\n")
+    log.debug  (Log.GRAY3 + "Debug mode on\n")
+    log.trace  (Log.GRAY3 + "Trace mode on\n")
 
-    env.log = Log(flags.log)
-    env.log.verbose(Log.GRAY3 + f"Command line : {" ".join(sys.argv)}\n")
-    env.log.verbose(Log.GRAY3 + "Verbose mode on\n")
-    env.log.debug  (Log.GRAY3 + "Debug mode on\n")
-    env.log.trace  (Log.GRAY3 + "Trace mode on\n")
-
-    env.runner  = Runner()
-    env.project = Project(flags.project, file = file)
-    env.build   = Build(flags.build)
-    env.repo    = Repo(file = file)
-    env.script  = Script(file = file)
-    env.stats   = Stats()
-    env.stdout  = stdout
+    env.get().update(
+        log     = log,
+        runner  = Runner(),
+        project = Project(flags.project, file = file),
+        build   = Build(flags.build),
+        repo    = Repo(file = file),
+        script  = Script(file = file),
+        stats   = Stats(),
+        stdout  = stdout,
+    )
 
     Utils.merge(env.get(), flags.extra)
 
-    Expander.expand_all(env.runner)
-    Expander.expand_all(env.project)
-    Expander.expand_all(env.repo)
-    Expander.expand_all(env.script)
-
     env.runner.init()
+    env.project.init()
+    env.repo.init()
+    env.script.init()
+
     env.repo.load_stat_db()
     env.repo._scripts.append(env.script)
     env.project._repos.append(env.repo)
