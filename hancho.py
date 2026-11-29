@@ -1746,6 +1746,9 @@ class Build:
 
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
+    def init(self) -> None:
+        Expander.expand_all(self)
+
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
 
@@ -1771,6 +1774,8 @@ class Repo:
 
     def init(self) -> None:
         Expander.expand_all(self)
+        self.load_stat_db()
+        env.project._repos.append(self)
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
@@ -2430,6 +2435,7 @@ class Script:
 
     def init(self) -> None:
         Expander.expand_all(self)
+        env.repo._scripts.append(self)
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
@@ -2529,26 +2535,24 @@ class Builtins(Dict):
     def _load(raw_file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
         real_file = Realpath(Expander(env.script).expand(raw_file))
 
-        env.repo = Repo(real_file) if is_repo else env.repo
-        env.script = Script(*args, file=real_file, **kwargs)
-
-        env.repo.init()
-        env.script.init()
-
         # Check if the requested script + args is a duplicate.
-        public_stuff = {k:v for k, v in env.script.__dict__.items() if not k.startswith("_")}
-        dedupe_key = Dumper.any_to_key(public_stuff)
+        dedupe_dict = Dict(*args, file = real_file, **kwargs)
+        dedupe_key = Dumper.any_to_key(dedupe_dict)
         if dupe := env.project._dedupe.get(dedupe_key, None):
             env.log.verbose(Log.LIME + f"Deduped {env.script.path}\n")
             env.script = dupe
             return dupe
 
         # Script is not a dupe, add it to the project and exec it.
-        env.project._dedupe[dedupe_key] = env.script
-        env.repo._scripts.append(env.script)
+
         if is_repo:
-            env.repo.load_stat_db()
-            env.project._repos.append(env.repo)
+            env.repo = Repo(real_file)
+            env.repo.init()
+
+        env.script = Script(*args, file=real_file, **kwargs)
+        env.script.init()
+
+        env.project._dedupe[dedupe_key] = env.script
 
         env.log.verbose(Log.ORANGE + f"┌─── Running script {env.script.path}\n")
         env.script.exec()
@@ -2673,27 +2677,26 @@ def init(argv : list[str], stdout : TextIO) -> None:
     log.debug  (Log.GRAY3 + "Debug mode on\n")
     log.trace  (Log.GRAY3 + "Trace mode on\n")
 
-    env.get().update(
-        log     = log,
-        runner  = Runner(),
-        project = Project(flags.project, file = file),
-        build   = Build(flags.build),
-        repo    = Repo(file = file),
-        script  = Script(file = file),
-        stats   = Stats(),
-        stdout  = stdout,
-    )
+    env.log     = log
+    env.stats   = Stats()
+    env.stdout  = stdout
 
-    Utils.merge(env.get(), flags.extra)
-
-    env.runner.init()
+    env.project = Project(flags.project, file = file)
     env.project.init()
+
+    # FIXME build and repo are tangled and require two-phase construction, can we get rid of that?
+    env.build = Build(flags.build)
+    env.repo = Repo(file = file)
     env.repo.init()
+    env.build.init()
+
+    env.runner = Runner()
+    env.runner.init()
+
+    env.script = Script(file = file)
     env.script.init()
 
-    env.repo.load_stat_db()
-    env.repo._scripts.append(env.script)
-    env.project._repos.append(env.repo)
+    Utils.merge(env.get(), flags.extra)
 
 def main() -> int:
     # ------------------------------------
