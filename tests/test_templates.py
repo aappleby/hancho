@@ -1,6 +1,4 @@
-import sys
 import unittest
-from typing import Any
 
 import hancho
 
@@ -9,19 +7,6 @@ import hancho
 # --------------------------------------------------------------------------------------------------
 
 class TestTemplates(unittest.TestCase):
-
-    def setUp(self, *args : Any) -> None:
-        self.env = hancho.init_for_testing(
-            in_file = __file__,
-            stdout = sys.stdout,
-            extra_flags = [
-                "--log.level=critical",
-                "--log.wrap=True",
-                "--max_errors=999",
-                *args
-            ],
-        )
-        self.script = self.env.script
 
     def test_basic_eval(self) -> None:
         d = hancho.Dict(a = 1, b = 2)
@@ -302,8 +287,8 @@ class TestTemplates(unittest.TestCase):
 #    def _test_inline_script(self):
 #        # Load a tiny test script.
 #
-#        parent_script = hancho.cv_script.get()
-#        env = hancho.cv_env.get()
+#        env = hancho.env
+#        parent_script = env.script
 #
 #        script_path = os.path.join(os.getcwd(), "fake_script.hancho")
 #        source = textwrap.dedent("""

@@ -396,7 +396,7 @@ class ScopeMixin:
     """
 
     # Expand all expandables at the top level of this scope.
-    def __expand__(self) -> None:
+    def expand(self) -> None:
         ex = Expander(self)
         for key, old_val in self.items():
             if Utils.is_expandable(old_val):
@@ -560,7 +560,7 @@ class Log:
         else:
             raise ValueError(f"Don't know how to use {self.stdout} as an output")
 
-    def __expand__(self) -> None:
+    def expand(self) -> None:
         ex = Expander(self)
         for key, old_val in self.__dict__.items():
             if Utils.is_expandable(old_val):
@@ -1671,7 +1671,7 @@ class Runner:
         self.max_jobs : int   = "{build.max_jobs}"   #type:ignore
         self.max_errors : int = "{build.max_errors}" #type:ignore
 
-    def __expand__(self) -> None:
+    def expand(self) -> None:
         ex = Expander(self)
         for key, old_val in self.__dict__.items():
             if Utils.is_expandable(old_val):
@@ -1789,7 +1789,7 @@ class Project:
 
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
-    def __expand__(self) -> None:
+    def expand(self) -> None:
         ex = Expander(self)
         for key, old_val in self.__dict__.items():
             if Utils.is_expandable(old_val):
@@ -1846,7 +1846,7 @@ class Repo:
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
 
-    def __expand__(self) -> None:
+    def expand(self) -> None:
         ex = Expander(self)
         for key, old_val in self.__dict__.items():
             if Utils.is_expandable(old_val):
@@ -2064,7 +2064,7 @@ class Task:
     def get_dict(self) -> dict:
         return self.__dict__
 
-    def __expand__(self) -> None:
+    def expand(self) -> None:
         ex = Expander(self)
         for key, old_val in self.__dict__.items():
             if Utils.is_expandable(old_val):
@@ -2515,7 +2515,7 @@ class Script:
         self.dest : Goodpath = "{join(repo.dest, relpath(script.root, repo.root))}" #type:ignore
 
         self._locals   = {}
-        self._globals  = globals # All functions declared in the script will bind to this _globals dict.
+        self._globals  = globals
         self._builtins = builtins
         self._tasks    = []
 
@@ -2525,7 +2525,7 @@ class Script:
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
 
-    def __expand__(self) -> None:
+    def expand(self) -> None:
         ex = Expander(self)
         for key, old_val in self.__dict__.items():
             if Utils.is_expandable(old_val):
@@ -2561,6 +2561,11 @@ class Script:
         ):
             source: str = file.read()
             code: CodeType = compile(source, str(self.path), "exec", dont_inherit=True)
+
+            # Python expects the globals dict to have a __builtins__, and if it's not there it will
+            # add the default one to the dict. To stop that, we add __builtins__ ourselves and then
+            # remove it when the script is done.
+
             self._globals.__builtins__ = self.builtins
             exec(
                 code,
@@ -2568,8 +2573,9 @@ class Script:
                 self._locals
             )
             del self._globals.__builtins__
+
             # This merge is _mandatory_, otherwise functions declared in a script cannot see their
-            # sibling functions because they do _not_ bind locals, only globals.
+            # sibling functions because they do _not_ bind locals(), only globals().
             Utils.merge(self._globals, self._locals)
 
 # endregion
@@ -2671,18 +2677,13 @@ class Env:
 
     @staticmethod
     def _load(file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
-        # Create new_globals/new_script but do _not_ exec the script yet.
         new_file   = Realpath(Expander(env.script).expand(file))
-        new_repo   = Repo(new_file) if is_repo else env.repo
 
-        env.repo = new_repo
-        env.script = Script(
-            *args, file=new_file, globals=env.get(), builtins=env.builtins, **kwargs
-        )
+        env.repo   = Repo(new_file) if is_repo else env.repo
+        env.repo.expand()
 
-        # Expand repo/script - *must* be done in new_globals otherwise things break.
-        env.repo.__expand__()
-        env.script.__expand__()
+        env.script = Script(*args, file=new_file, globals=env.get(), builtins=env.builtins, **kwargs)
+        env.script.expand()
 
         # Check if the requested script + args is a duplicate.
         public_stuff = {k:v for k, v in env.script.__dict__.items() if not k.startswith("_")}
@@ -2693,14 +2694,11 @@ class Env:
             return dupe
 
         # Script is not a dupe, add it to the project and exec it.
-
-        if is_repo:
-            new_repo.load_stat_db()
-
         env.project._dedupe[dedupe_key] = env.script
-        new_repo._scripts.append(env.script)
+        env.repo._scripts.append(env.script)
         if is_repo:
-            env.project._repos.append(new_repo)
+            env.repo.load_stat_db()
+            env.project._repos.append(env.repo)
 
         env.log.verbose(Log.ORANGE + f"┌─── Running script {env.script.path}\n")
         env.script.exec()
@@ -2765,6 +2763,8 @@ env = Env()
 # ==================================================================================================
 # region main
 
+# FIXME make stdout a field in env?
+
 def init(argv : list[str], stdout : TextIO) -> None:
     flags = parse_flags(*argv)
     flags.log.stdout = stdout
@@ -2786,19 +2786,14 @@ def init(argv : list[str], stdout : TextIO) -> None:
 
     Utils.merge(env.get(), flags.extra)
 
-    env.runner.__expand__()
-    env.project.__expand__()
-    env.repo.__expand__()
-    env.script.__expand__()
+    env.runner.expand()
+    env.project.expand()
+    env.repo.expand()
+    env.script.expand()
 
     env.repo.load_stat_db()
     env.repo._scripts.append(env.script)
     env.project._repos.append(env.repo)
-
-def init_for_testing(in_file: str, stdout: TextIO, extra_flags: list[str]) -> Dict:
-    argv = [f"--project.file={in_file}", *(extra_flags or [])]
-    init(argv, stdout)
-    return env.get()
 
 def main() -> int:
     init(sys.argv, sys.stdout)

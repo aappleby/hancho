@@ -16,24 +16,24 @@ cvg : contextvars.ContextVar[hancho.Script] = contextvars.ContextVar("CVG")
 # --------------------------------------------------------------------------------------------------
 
 class TestApp(unittest.TestCase):
-    def setUp(self, *args : Any) -> None:
+    def setUp(self, *extra_args : Any) -> None:
         os.chdir(os.path.dirname(__file__))
         self.maxDiff = 99999
 
-        options: list[str] =[
+        args = [
+            f"--project.file={__file__}",
             "--log.level=quiet",
             "--log.wrap=False",
             "--log.color=False",
             "--log.timestamp=False",
             "--log.width=9999",
+            *extra_args
         ]
 
         self.stdout = io.StringIO()
-        self.env = hancho.init_for_testing(
-            in_file = __file__,
-            stdout = self.stdout,
-            extra_flags = [*options, *args]
-        )
+        hancho.init(args, self.stdout)
+
+        self.env = hancho.env
         self.script = self.env.script
         self.log = self.env.log
         self.clear_stdout()

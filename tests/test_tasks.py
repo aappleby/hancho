@@ -35,36 +35,37 @@ def force_touch(filename : str) -> None:
 
 class TestTasks(unittest.TestCase):
 
-    def setUp(self, *args : Any) -> None:
+    def setUp(self, *extra_args : Any) -> None:
         # Always wipe the build dir before a test, but make sure we're in the right dir.
         os.chdir(os.path.dirname(__file__))
         assert os.getcwd().endswith(os.sep + "tests")
         shutil.rmtree("build", ignore_errors=True)
 
-        self.reset(*args)
+        self.reset(*extra_args)
 
     def tearDown(self) -> None:
         self.log._flush()
 
-    def reset(self, *args : Any) -> None:
+    def reset(self, *extra_args : Any) -> None:
 
         if True:
             self.stdout = io.StringIO()
         else:
             self.stdout = sys.stdout
 
-        self.env = hancho.init_for_testing(
-            in_file = __file__,
-            stdout = self.stdout,
-            extra_flags = [
-                "--log.level=critical",
-                #"--log.level=debug",
-                "--log.level=trace",
-                #"--log.wrap=True",
-                "--build.max_errors=999",
-                *args
-            ],
-        )
+        args = [
+            f"--project.file={__file__}",
+            "--log.level=critical",
+            #"--log.level=debug",
+            "--log.level=trace",
+            #"--log.wrap=True",
+            "--build.max_errors=999",
+            *extra_args
+        ]
+
+        hancho.init(args, self.stdout)
+
+        self.env = hancho.env
         self.script = self.env.script
         self.log   = self.env.log
         self.stats = self.env.stats
