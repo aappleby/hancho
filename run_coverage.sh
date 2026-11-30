@@ -9,5 +9,5 @@ coverage run -a -m unittest
 coverage run -a hancho.py -lverbose
 echo
 echo
-coverage run -a hancho.py -f scratch/build.hancho --log.level=verbose
+coverage run -a hancho.py -f scratch/build.hancho -lverbose
 coverage html

@@ -1,6 +1,5 @@
 #!/usr/bin/python3
 # region Header
-
 """
 Hancho v1.0.0 @ 2026-06-05 - A simple, pleasant build system.
 
@@ -45,7 +44,7 @@ from collections.abc import Generator, Mapping
 from contextlib import chdir, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from itertools import product
-from types import CodeType, FunctionType, GeneratorType, ModuleType, NoneType
+from types import FunctionType, GeneratorType, ModuleType, NoneType
 from typing import (
     Any,
     ClassVar,
@@ -91,13 +90,13 @@ type command_type = branch[str | task_callback]
 type key_type = str | int | None
 
 # These types don't need a type annotation when dumped.
-base_types: tuple[type, ...] = (int, float, complex, bool, str, tuple, NoneType, type)
+base_types = (int, float, complex, bool, str, tuple, NoneType, type)
 
 # These types don't get dumped because they're not really dumpable.
-opaque_types: tuple[type, ...] = (GeneratorType, contextvars.Context, asyncio.Task, ModuleType, type)
+opaque_types = (GeneratorType, contextvars.Context, asyncio.Task, ModuleType, type)
 
 # We generally don't need to see the contents of these in a dump.
-default_folds: list[Any] = ["_dedupe", "_repos", "_scripts", "_tasks", "builtins", asyncio.Task]
+default_folds = ["_dedupe", "_repos", "_scripts", "_tasks", "builtins", asyncio.Task]
 
 # endregion
 # ==================================================================================================
@@ -105,15 +104,15 @@ default_folds: list[Any] = ["_dedupe", "_repos", "_scripts", "_tasks", "builtins
 
 class Sentinel: # pragma: no cover
     """
-    We need a sentinel value that means "not present" which is not None, as None can be a valid
-    value. This isn't a very good implementation of that, but it works for now.
+    We need a sentinel value that means "not present" which is not None, as we need None to be a
+    valid value in some cases.
+    This isn't a very good implementation of that, but it works for now.
     """
 
     def __init__(self, name: str) -> None:
         self.name: str = name
 
     def __repr__(self) -> str:
-        #return self.name
         raise TypeError()
 
     def __bool__(self) -> bool:
@@ -126,7 +125,7 @@ class Sentinel: # pragma: no cover
         raise TypeError("Can't copy sentinels")
 
     def __reduce__(self) -> str:
-        raise TypeError("Can't pickle WWWW VVVV sentinels")
+        raise TypeError("Can't pickle sentinels")
 
 ___ : Any = Sentinel("MISSING")
 
@@ -145,11 +144,8 @@ class Utils:
         return isinstance(val, dict)
 
     @classmethod
-    def is_expandable(cls, text : str) -> bool:
-        if not isinstance(text, str):
-            return False
-        counts: Expander.SplitCount = Expander.split_text(text)
-        return counts.macros > 0
+    def is_expandable(cls, text : Any) -> bool:
+        return isinstance(text, str) and Expander.split_text(text).macros > 0
 
     # ------------------------------------
 
@@ -164,7 +160,6 @@ class Utils:
     @staticmethod
     def stringify(variant : Any) -> str:
         """Converts any type into a template-compatible string."""
-
         result : str = ""
         for v in Utils.leaves(variant):
             if v is not None:
@@ -183,6 +178,7 @@ class Utils:
 
     @staticmethod
     def leaves(*args : Any, **kwargs : Any) -> Generator[Any]:
+        """Traverses nested lists/dicts and returns all values that aren't lists/dicts."""
         branches = [*args, kwargs]
         for branch in branches:
             if branch is None:
@@ -198,6 +194,10 @@ class Utils:
 
     @staticmethod
     def weave(*args : tree[str]) -> list[str]:
+        """
+        Given multipe containers of strings such as ["good", "bad"] and ["foo", "bar"], weave
+        returns the 'product' of those containers -> ["goodfoo", "goodbar", "badfoo", "badbar"]
+        """
         return [
             functools.reduce(lambda x, y: x + y, t)
             for t in product(*(Utils.leaves(a) for a in args))
@@ -213,7 +213,6 @@ class Utils:
                 val[i] = Utils.map_in_place(map, i, v)
         else:
             val = map(key, val)
-
         return val
 
     @staticmethod
@@ -226,7 +225,6 @@ class Utils:
                 val[i] = await Utils.async_map_in_place(map, i, v)
         else:
             val = await map(key, val)
-
         return val
 
     # ------------------------------------
@@ -282,7 +280,6 @@ class Utils:
 
     @staticmethod
     def tree_map[X, Y, **P](func: abc.Callable[Concatenate[X, P], Y]) -> abc.Callable[Concatenate[branch[X], P], branch[Y]]:
-
         @functools.wraps(func)
         def wrapper(arg: branch[X], *args: P.args, **kwargs: P.kwargs) -> branch[Y]:
             if Utils.is_list(arg):
@@ -322,7 +319,7 @@ class Utils:
             json.dump(variant, file, indent=4, default=lambda x: x.__dict__)
             file.write("\n")
 
-    # When merging Dicts, if two attributes have the same name:
+    # When merging dicts, if two attributes have the same name:
     #     - If they are both dicts, we recursively merge them.
     #     - If they are both lists, we concatenate them.
     #     - Otherwise rightmost non-None wins.
@@ -427,10 +424,8 @@ class Dict(dict):
     def fork(self, *args : dict[str, Any], **kwargs : Any) -> Dict:
         return type(self)(self, *args, **kwargs)
 
-# ====================================
-# A Tool is just a callable alias for Dict to make build scripts more readable.
-
 class Tool(Dict):
+    """A Tool is just a callable alias for Dict to make build scripts more readable."""
     def __call__(self, *args : Any, **kwargs : Any) -> Task:
         return Task(self, *args, **kwargs)
 
@@ -628,9 +623,8 @@ class Log:
 # region Path
 
 class Path:
-
     @staticmethod
-    def swapext(p : str, new_ext : str) -> str:
+    def swapext(p: str, new_ext: str) -> str:
         return os.path.splitext(p)[0] + new_ext
 
     # WARNING - Both "startswith" and "relpath" below can throw ValueError if there's a mix of
@@ -640,7 +634,7 @@ class Path:
     # probably worth it though, as it handles some annoying edge cases.
 
     @staticmethod
-    def startswith(path : str, prefix : str) -> bool:
+    def startswith(path: str, prefix: str) -> bool:
         return os.path.commonpath([path, prefix]) == prefix
 
     # Generating relative paths in the presence of symlinks doesn't work with either
@@ -650,9 +644,9 @@ class Path:
     # path, which we can do with "commonpath" and "removeprefix".
 
     @staticmethod
-    def relpath(lhs : Goodpath, rhs : Goodpath) -> str:
-        prefix : str = os.path.commonpath([lhs, rhs])
-        result : str
+    def relpath(lhs: Goodpath, rhs: Goodpath) -> str:
+        prefix: str = os.path.commonpath([lhs, rhs])
+        result: str
 
         if lhs == rhs:
             result = "."
@@ -664,33 +658,40 @@ class Path:
         return result
 
     @staticmethod
-    def isabs(p : str) -> bool : return os.path.isabs(p)
+    def isabs(p: str) -> bool:
+        return os.path.isabs(p)
 
     @staticmethod
-    def isfile(p : str) -> TypeIs[Realpath] : return os.path.isfile(p)
+    def isfile(p: str) -> TypeIs[Realpath]:
+        return os.path.isfile(p)
 
     @staticmethod
-    def isdir(p : str) -> TypeIs[Realpath] : return os.path.isdir(p)
+    def isdir(p: str) -> TypeIs[Realpath]:
+        return os.path.isdir(p)
 
     @staticmethod
-    def basename(p : str) -> str : return os.path.basename(p)
+    def basename(p: str) -> str:
+        return os.path.basename(p)
 
     @staticmethod
-    def dirname(p : Goodpath) -> Goodpath : return Goodpath(os.path.dirname(p))
+    def dirname(p: Goodpath) -> Goodpath:
+        return Goodpath(os.path.dirname(p))
 
     @staticmethod
-    def split(p : Goodpath) -> tuple[Goodpath, str] :
+    def split(p: Goodpath) -> tuple[Goodpath, str]:
         (head, tail) = os.path.split(p)
         return (Goodpath(head), tail)
 
     @staticmethod
-    def stem(p : str) -> str: return os.path.splitext(os.path.basename(p))[0]
+    def stem(p: str) -> str:
+        return os.path.splitext(os.path.basename(p))[0]
 
     @staticmethod
-    def topdir(p : Goodpath) -> str: return os.path.split(os.path.dirname(p))[1]
+    def topdir(p: Goodpath) -> str:
+        return os.path.split(os.path.dirname(p))[1]
 
     @staticmethod
-    def join(head : Goodpath, *tail : str) -> Goodpath:
+    def join(head: Goodpath, *tail: str) -> Goodpath:
         try:
             result: str = os.path.join(head, *tail)
             return Goodpath(result)
@@ -698,7 +699,8 @@ class Path:
             raise err
 
     @staticmethod
-    def exists(p : str) -> TypeIs[Realpath] : return os.path.exists(p)
+    def exists(p: str) -> TypeIs[Realpath]:
+        return os.path.exists(p)
 
     # ==============================================================================================
     # These functions wrap the os.path.* functions so that they work on arbitrary trees
@@ -751,8 +753,10 @@ class Goodpath(str):
     A path string that we know is bash-expanded, home-expanded, and normalized.
     Strings are immutable, if we want to normalize the path we have to do it in __new__.
     """
-    def __new__(cls, path : str) -> Self:
-        if isinstance(path, cls): return path
+
+    def __new__(cls, path: str) -> Self:
+        if isinstance(path, cls):
+            return path
         path = os.path.expanduser(path)
         path = os.path.expandvars(path)
         path = os.path.abspath(path)
@@ -762,16 +766,18 @@ class Realpath(Goodpath):
     """
     Same as the above, but also resolved. Must refer to an actual file.
     """
-    def __new__(cls, path : str) -> Self:
-        if isinstance(path, cls): return path
+
+    def __new__(cls, path: str) -> Self:
+        if isinstance(path, cls):
+            return path
         path = os.path.expanduser(path)
         path = os.path.expandvars(path)
         path = os.path.abspath(path)
-        path = os.path.realpath(path, strict = True)
+        path = os.path.realpath(path, strict=True)
         return super().__new__(cls, path)
 
 class Literal(str):
-    def __new__(cls, text : str) -> Self:
+    def __new__(cls, text: str) -> Self:
         (literals, macros) = Expander.split_text(text)
         if literals == 1 and macros == 0:
             return super().__new__(cls, text)
@@ -779,7 +785,7 @@ class Literal(str):
             raise ValueError(f"String {text!r} is not a valid literal")
 
 class Macro(str):
-    def __new__(cls, text : str) -> Self:
+    def __new__(cls, text: str) -> Self:
         (literals, macros) = Expander.split_text(text)
         if literals == 0 and macros == 1:
             return super().__new__(cls, text)
@@ -795,7 +801,7 @@ class Blocks(list[Literal | Macro]):
 
 class Stats:
     """
-    Trivial build statistics and tracking vars for expansion to catch infinite loops/recursion
+    Build statistics and tracking vars for template expansion to catch infinite loops/recursion
     """
     def __init__(self) -> None:
         self.stat_calls = 0
@@ -830,11 +836,7 @@ def parse_flags(*argv : str) -> Flags:
     use arbitrary "--foo.bar.baz=12" flags as well, which will turn into env.foo.bar.baz.
     """
 
-    flags = Flags()
-    flags.project = Dict()
-    flags.build   = Dict()
-    flags.log     = Dict()
-    flags.extra   = Dict()
+    flags = Flags(project=Dict(), build=Dict(), log=Dict(), extra=Dict())
 
     if len(argv) > 0 and "hancho.py" in argv[0]:
         argv = argv[1:]
@@ -913,7 +915,6 @@ def parse_flags(*argv : str) -> Flags:
             lhs = lhs[part]
         lhs[parts[-1]] = val
 
-
     # ------------------------------------
     # Load flags from opt_file if present
 
@@ -968,7 +969,8 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
     # Hancho's text expansion system.
     #
     # WARNING - Again, Hancho is NOT A SANDBOX. Expander is the part that evaluates the arbitrary
-    # Python code that then formats your hard drive and sends spam to all your coworkers.
+    # Python code inside templates that then formats your hard drive and sends spam to all your
+    # coworkers.
     #
     # Expander works similarly to Python's F-strings, but with quite a bit more power. We do not
     # necessarily know in advance how the users will nest strings, macros, callbacks, etcetera.
@@ -976,7 +978,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
     # with flat strings.
     #
     # Also - TEFINAE - Text Expansion Failure Is Not An Error. Dicts can contain macros that are
-    # not expandable by that Dict. This allows nested dicts to contain templates that can only be
+    # not expandable by that Dict. This allows nested Dicts to contain templates that can only be
     # expanded an outer Dict, and things will still Just Work.
     """
 
@@ -1095,10 +1097,9 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
     # callers. As of Python 3.11, this includes asyncio.CancelledError.
 
     # IMPORTANT IMPORTANT IMPORTANT
-    # If you can't eval a macro, you return it unchanged.
-
-    # TEFINAE : Template Expansion Failure Is Not An Error. Same idea as SFINAE in C++
-    # - we don't fail on expansion failure so we can retry somewhere/somewhen else.
+    # TEFINAE : Template Expansion Failure Is Not An Error. Same idea as SFINAE in C++ - we don't
+    # fail on expansion failure so we can retry somewhere/somewhen else. If you can't eval a macro,
+    # you return it unchanged.
 
     def expand(self, text : str) -> Any:
         if not isinstance(text, str):
@@ -1127,9 +1128,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
                 # If there's only one literal block, return var instead of the block as var is a
                 # str and blocks[0] is a Literal
                 elif literals == 1 and macros == 0:
-                    if isinstance(var, Expander):
-                        var = var.expand_object
-                    return var
+                    return var.expand_object if isinstance(var, Expander) else var
 
                 # If there's only one macro block, eval it unless we've done too many evals already.
                 elif literals == 0 and macros == 1:
@@ -1153,12 +1152,13 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
                         self.trace_end(self.expand_object, "eval", block, var)
 
                 # Otherwise we're doing a template expansion.
-                # FIXME Note that we want to _expand_ each macro in the template and not _eval_
-                # them - the former keps expanding and eval'ing until we reach a fixed point, the
-                # latter only does one pass.
-                # Otherwise we could accidentally put partially-expanded templates from a sub-Dict
-                # into the parent Dict's expansion where they would not be expandable.
-                # We need a test case for this.
+                # Note that we want to _expand_ each macro in the template and not _eval_ them -
+                # the former keps expanding and eval'ing until we reach a fixed point, the latter
+                # only does one pass. Otherwise we could accidentally put partially-expanded
+                # templates from a sub-Dict into the parent Dict's expansion where they would not
+                # be expandable.
+                #
+                # FIXME Do we need a test case for this?
 
                 else:
                     if not trace_started:
@@ -1602,7 +1602,6 @@ class Runner:
 
     def init(self) -> None:
         Expander.expand_all(self)
-
         self._core_sem  : asyncio.Semaphore = asyncio.Semaphore(self.max_jobs)
         self._core_lock : asyncio.Lock = asyncio.Lock()
         self._aio_done_queue : asyncio.Queue = asyncio.Queue()
@@ -1614,6 +1613,7 @@ class Runner:
 
         if count > self.max_jobs:
             raise ValueError(f"Tried to acquire {count} cores, which exceeds the max {self.max_jobs}")
+
         async with self._core_lock:
             acquired = 0
             try:
@@ -1650,8 +1650,8 @@ class Runner:
         env.log.verbose("Running tasks...\n")
 
         while self._live_aio_tasks and (env.stats.tasks_broken + env.stats.tasks_failed) <= self.max_errors:
-            finished_aio_task:asyncio.Task = await self._aio_done_queue.get()
-            task:Task = finished_aio_task.hancho_task # type: ignore
+            finished_aio_task = await self._aio_done_queue.get()
+            task = finished_aio_task.hancho_task # type: ignore
 
             if task._error is None:
                 task._complete = True
@@ -1676,7 +1676,7 @@ class Runner:
             if finished_aio_task is not None:
                 self._live_aio_tasks.discard(finished_aio_task)
 
-        failures: int = env.stats.tasks_broken + env.stats.tasks_failed
+        failures = env.stats.tasks_broken + env.stats.tasks_failed
         if failures > self.max_errors:
             env.log.error(f"Too many failures after {failures}, cancelling tasks and stopping build\n")
 
@@ -1694,7 +1694,7 @@ class Runner:
             # and then wait on their cancellations to complete (it isn't instantaneous)
             await asyncio.gather(*self._live_aio_tasks, return_exceptions=True)
 
-        return 1 if env.stats.tasks_failed or env.stats.tasks_broken else 0
+        return 1 if (env.stats.tasks_failed or env.stats.tasks_broken) else 0
 
 # endregion
 # ==================================================================================================
@@ -1757,7 +1757,10 @@ class Build:
 # region Repo
 
 class Repo:
-
+    """
+    Represents a self-contained repo (git or otherwise) that is incorporated into the Project as
+    part of the build.
+    """
     def __init__(self, file : str, *args : dict[str, Any], **kwargs : Any) -> None:
         self.name : str      = "repo@" + Path.basename(file)
         self.file : str      = file
@@ -2044,7 +2047,7 @@ class Task:
         await self.await_inputs()
 
         # ------------------------------------
-        # We're ready to run
+        # We're ready to run.
 
         env.stats.tasks_started += 1
         self._task_id = env.stats.tasks_started
@@ -2157,7 +2160,6 @@ class Task:
 
         await Utils.async_map_in_place(await_field, key = ___, val = self.__dict__)
 
-
     def expand_task(self) -> None:
         ex = Expander(self)
 
@@ -2165,7 +2167,6 @@ class Task:
         self.log_task(Log.DEBUG, Dumper.dump(self, fold=[Task, asyncio.Task, contextvars.Context], dump_private = True) + "\n")
 
         # We eval these first because we need them for filename expansion
-
         script_root = Realpath(ex.expand("{script.root}"))
         script_dest = Goodpath(ex.expand("{script.dest}"))
 
@@ -2193,16 +2194,17 @@ class Task:
 
         # IO fields all expanded, we can expand the rest of the task now.
 
-        # We must NOT expand everything in the task - it could contain references to things like
-        # shared arrays of flags that contain templates, and if we expand it using _this_ task as
-        # a context, all other tasks using the shared data will get incorrectly-expanded values
+        # We must NOT expand absolutely everything in the task - it could contain references to
+        # things like shared arrays of flags that contain templates, and if we expand it using
+        # _this_ task as a context, all other tasks using the shared data will get
+        # incorrectly-expanded values.
 
         self.command = [(ex.expand(c) if isinstance(c, str) else c) for c in Utils.leaves(self.command)]
 
         if len(self.command) == 1:
             self.command = self.command[0]
 
-        required_keys = ['command', 'cwd', 'depformat', 'desc', 'dest', 'dry_run', 'force', 'job_size', 'name']
+        required_keys = ['name', 'desc', 'command', 'cwd', 'depformat', 'dest', 'dry_run', 'force', 'job_size']
 
         for key in required_keys:
             val = self.__dict__[key]
@@ -2240,11 +2242,8 @@ class Task:
     def sanity_check(self) -> None:
         # Check for all task issues that break the build
 
-        try:
-            if not Path.startswith(self.dest, env.repo.root):
-                raise Task.BROKEN(f"The build destination {self.dest} is not under the repo root {env.repo.root}")
-        finally:
-            pass
+        if not Path.startswith(self.dest, env.repo.root):
+            raise Task.BROKEN(f"The build destination {self.dest} is not under the repo root {env.repo.root}")
 
         has_str      = any(isinstance(x, str)                     for x in Utils.leaves(self.command))
         has_callable = any(isinstance(x, abc.Callable)            for x in Utils.leaves(self.command))
@@ -2296,7 +2295,7 @@ class Task:
         if not any(Utils.leaves(self._out_files)):
             return "Always rebuild a task with no outputs"
 
-        all_files : tree[str] = [self._in_files, self._out_files, self._deplines]
+        all_files = [self._in_files, self._out_files, self._deplines]
 
         for file in Utils.leaves(all_files):
             if not Path.isfile(file):
@@ -2374,13 +2373,11 @@ class Task:
         Callbacks run from the script dir where they were defined so that relative paths used
         in the callback will be correct.
         """
-
         with chdir(env.script.root):
             result = command(self)
             if inspect.isawaitable(result):
                 result = await result
-
-        return result
+            return result
 
     def dump_stdout(self : Task) -> str:
         result = ""
@@ -2459,25 +2456,18 @@ class Script:
         """
         Run the actual code inside the script, then merge the script's locals into the env.
         """
-
         with (
             env.log.indenter(Log.VERBOSE, Log.ORANGE),
             chdir(self.root),
             open(str(self.path), encoding="utf-8") as file,
         ):
-            source: str = file.read()
-            code: CodeType = compile(source, str(self.path), "exec", dont_inherit=True)
+            code = compile(file.read(), str(self.path), "exec", dont_inherit=True)
 
             # Python expects the globals dict to have a __builtins__, and if it's not there it will
             # add the default one to the dict. To stop that, we add __builtins__ ourselves and then
             # remove it when the script is done.
-
             env.get().__builtins__ = builtins
-            exec(
-                code,
-                env.get(),
-                self._locals
-            )
+            exec(code, env.get(), self._locals)
             del env.get().__builtins__
 
             # This merge is _mandatory_, otherwise functions declared in a script cannot see their
@@ -2572,10 +2562,7 @@ class Builtins(Dict):
 
     @staticmethod
     def start_build() -> int:
-
-        # ------------------------------------
         # Select the set of tasks to run.
-
         if env.project.targets:
             for target in env.project.targets:
                 # Enable all tasks whose name contains any of the targets
@@ -2583,25 +2570,19 @@ class Builtins(Dict):
                     for task in repo.yield_tasks():
                         if task.name is not None and target in task.name:
                             task.queue_task()
-
         elif env.build.all_targets:
             for repo in env.project._repos:
                 for task in repo.yield_tasks():
                     task.queue_task()
-
         else:
             # Enable all tasks in the top repo
             for task in env.project._repos[0].yield_tasks():
                 task.queue_task()
 
-        # ------------------------------------
         # Run the tasks.
-
         result: int = env.runner.run_tasks()
 
-        # ------------------------------------
         # Update stat DBs.
-
         if not env.build.dry_run:
             for repo in env.project._repos:
                 for task in repo.yield_tasks():
@@ -2619,13 +2600,14 @@ builtins = Builtins()
 
 class Env:
     """
-    This class is a trivial wrapper around a contextvar to make accessing global environment
-    objects easier - instead of only "env.get().project", "env.project" also works.
+    Hancho has a bunch of 'global' variables that need to stay consistent and accesible to tasks
+    regardless of what order those tasks run in. To ensure that, we bind the 'environment' to a
+    contextvar so that when Tasks run inside asyncio, they always see the environment they were
+    created with and _not_ environments from some other task/script/repo. Inside a script, the
+    current env is visible in globals().
 
-    We bind the environment to a contextvar so that when Tasks run inside asyncio, they always see
-    the environment they were created with and _not_ environments from some other task/script/repo.
-
-    Inside a script, the current env is visible in globals().
+    This class also overrides __getattr__ to make accessing global environment objects easier -
+    instead of only "env.get().project", "env.project" also works.
     """
 
     def __init__(self) -> None:
@@ -2658,6 +2640,7 @@ class Env:
         return self._cv.set(env)
 
     def fork(self) -> contextvars.Token:
+        """When we load a new script, it gets a fresh copy of its parent script's env via fork()."""
         new_globals = self._cv.get().fork()
         return self._cv.set(new_globals)
 
@@ -2668,6 +2651,10 @@ env = Env()
 # region main
 
 def init(argv : list[str], stdout : TextIO) -> None:
+    """
+    Parses command line flags, initializes the env, expands all templates in the env, and merges
+    any 'extra' flags into the env.
+    """
     flags = parse_flags(*argv)
     file  = flags.project.get('file', "build.hancho")
     log   = Log(flags.log)
@@ -2680,7 +2667,6 @@ def init(argv : list[str], stdout : TextIO) -> None:
     env.log     = log
     env.stats   = Stats()
     env.stdout  = stdout
-
     env.project = Project(flags.project, file = file)
     env.project.init()
 
