@@ -7,7 +7,4 @@ rm -rf tests/build
 coverage erase
 coverage run -a -m unittest
 coverage run -a hancho.py -lverbose
-echo
-echo
-coverage run -a hancho.py -f scratch/build.hancho -lverbose
 coverage html
