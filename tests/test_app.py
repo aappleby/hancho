@@ -113,7 +113,7 @@ class TestApp(unittest.TestCase):
         self.log.dedent()
         self.log.info("line3\n")
         self.assertEqual(
-            repr("line1\n│ line2\nline3\n"),
+            repr(f"line1\n{hancho.VBAR} line2\nline3\n"),
             repr(self.stdout.getvalue())
         )
 
@@ -142,28 +142,28 @@ class TestApp(unittest.TestCase):
 
     def test_indent_dedent(self) -> None:
         self.setUp("--log.level=info")
-        self.log.info("┌ one\n")
+        self.log.info(f"{hancho.SCOPE_START}one\n")
         self.log.indent(hancho.Utils.hex_to_ansi(0xFFFFFFFF))
         self.log.info("boop\n")
         self.log.dedent()
-        self.log.info("└ two\n")
+        self.log.info(f"{hancho.SCOPE_END}two\n")
         self.log.info("soop\n")
 
         self.assertEqual(
-            repr('┌ one\n│ boop\n└ two\nsoop\n'),
+            repr(f"{hancho.SCOPE_START}one\n{hancho.VBAR} boop\n{hancho.SCOPE_END}two\nsoop\n"),
             repr(self.stdout.getvalue())
         )
 
     def test_indenter(self) -> None:
         self.setUp("--log.level=info")
-        self.log.info("┌ one\n")
+        self.log.info(f"{hancho.SCOPE_START}one\n")
         with self.log.indenter(hancho.Log.INFO, hancho.Utils.hex_to_ansi(0xFFFFFFFF)):
             self.log.info("boop\n")
-        self.log.info("└ two\n")
+        self.log.info(f"{hancho.SCOPE_END}two\n")
         self.log.info("soop\n")
 
         self.assertEqual(
-            repr('┌ one\n│ boop\n└ two\nsoop\n'),
+            repr(f'{hancho.SCOPE_START}one\n{hancho.VBAR} boop\n{hancho.SCOPE_END}two\nsoop\n'),
             repr(self.stdout.getvalue())
         )
 

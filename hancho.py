@@ -128,6 +128,19 @@ class Sentinel: # pragma: no cover
 
 ___ : Any = Sentinel("MISSING")
 
+# Special characters for drawing trees and nested scopes
+
+VBAR = "┃"
+HBAR = "━"
+TLCORNER = "┏"
+BLCORNER = "┗"
+
+RANGE_START = f"{TLCORNER}{HBAR}{HBAR}{HBAR} "
+RANGE_END   = f"{BLCORNER}{HBAR}{HBAR}{HBAR} "
+SCOPE_START = f"{TLCORNER}{HBAR} "
+SCOPE_END   = f"{BLCORNER}{HBAR} "
+INDENT_BAR  = VBAR
+
 # endregion
 # ==================================================================================================
 # region Utils
@@ -532,7 +545,7 @@ class Log:
         for line in lines:
             if self._line_buffer == "":
                 self._line_buffer += f"[{time.perf_counter() - self._time_origin:8.3f}] " if self.timestamp else ""
-                self._line_buffer += f"│{Log.RESET} ".join([*self._indent_stack, ""])
+                self._line_buffer += f"{VBAR}{Log.RESET} ".join([*self._indent_stack, ""])
 
             self._line_buffer += color
 
@@ -905,8 +918,10 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             return result
 
     @staticmethod
-    def expand_all(d : dict) -> None:
-        ex = Expander(d)
+    def expand_all(container : dict | Scope, scope : dict | Scope | None = None) -> None:
+        scope = scope or container
+        ex = Expander(scope)
+        d = container.__dict__ if isinstance(container, Scope) else container
         for key, old_val in d.items():
             if Utils.is_expandable(old_val):
                 new_val = ex.expand(old_val)
@@ -1085,10 +1100,10 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             indent_color = Utils.hex_to_ansi(0xFFFFFF)
 
         if action == "range":
-            env.log.trace(f"{Log.WHITE}┌── {scope_color}{scope_tag}{Log.RESET} begin {arg}\n")
+            env.log.trace(f"{Log.WHITE}{RANGE_START}{scope_color}{scope_tag}{Log.RESET} begin {arg}\n")
             env.log.indent(Log.WHITE)
         else:
-            env.log.trace(f"{indent_color}{scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET}\n")
+            env.log.trace(f"{indent_color}{SCOPE_START}{scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET}\n")
             env.log.indent(indent_color)
 
     def trace_up(self, up : dict | Scope, action : str, arg : str) -> None: #pragma: no cover
@@ -1127,7 +1142,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             result = result.scope
 
         if action == "range":
-            env.log.trace(f"{Log.WHITE}└── {scope_color}{scope_tag}{Log.RESET} end {arg}\n")
+            env.log.trace(f"{Log.WHITE}{RANGE_START}{scope_color}{scope_tag}{Log.RESET} end {arg}\n")
         else:
             result_color = Utils.obj_to_ansi_color(result)
             #result_type  = type(result)
@@ -1135,12 +1150,13 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             if Utils.is_dict(result):
                 result_color = Utils.obj_to_ansi_color(result)
 
-            #log.trace(f"{indent_color}└─>{scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}) = {Log.RESET}")
-
             if Utils.is_list(result) or Utils.is_dict(result):
-                env.log.trace(f"{indent_color}└─> {scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET} = {result_color}{Utils.instance_tag(result)}\n")
+                result = Utils.instance_tag(result)
             else:
-                env.log.trace(f"{indent_color}└─> {scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET} = {result_color}{result!r}\n")
+                result = repr(result)
+
+            #env.log.trace(f"{indent_color}{SCOPE_END}{scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET} = {result_color}{result}\n")
+            env.log.trace(f"{indent_color}{SCOPE_END}{result_color}{result}\n")
 
 # endregion
 # ==================================================================================================
@@ -1426,7 +1442,7 @@ class Dumper:  #pragma: no cover
 # ==================================================================================================
 # region Runner
 
-class Runner:
+class Runner(Scope):
 
     def __init__(self) -> None:
         self.name : str = "runner"
@@ -1434,7 +1450,7 @@ class Runner:
         self.max_errors : int = "{build.max_errors}" #type:ignore
 
     def init(self) -> None:
-        Expander.expand_all(self.__dict__)
+        Expander.expand_all(self)
         self._core_sem  : asyncio.Semaphore = asyncio.Semaphore(self.max_jobs)
         self._core_lock : asyncio.Lock = asyncio.Lock()
         self._aio_done_queue : asyncio.Queue = asyncio.Queue()
@@ -1715,7 +1731,7 @@ class Builtins(Dict):
 
     @staticmethod
     def _load(raw_file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
-        real_file = Realpath(Expander(env.script.__dict__).expand(raw_file))
+        real_file = Realpath(Expander(env.script).expand(raw_file))
 
         # Check if the requested script + args is a duplicate.
         dedupe_dict = Dict(*args, file = real_file, **kwargs)
@@ -1736,8 +1752,10 @@ class Builtins(Dict):
 
         env.project._dedupe[dedupe_key] = env.script
 
-        env.log.verbose(Log.ORANGE + f"┌─── Running script {env.script.path}\n")
-        env.script.exec()
+        env.log.verbose(Log.ORANGE + f"{RANGE_START}Running script {env.script.path}\n")
+        with env.log.indenter(Log.VERBOSE, Log.ORANGE):
+            env.script.exec()
+        env.log.verbose(Log.ORANGE + f"{RANGE_END}Script {env.script.path} done\n")
         return env.script
 
     @staticmethod
@@ -1818,7 +1836,7 @@ class Build(Scope):
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
     def init(self) -> None:
-        Expander.expand_all(self.__dict__)
+        Expander.expand_all(self)
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
@@ -1856,6 +1874,9 @@ class Stats:
 # ==================================================================================================
 # region Env
 
+class Globals(Dict):
+    pass
+
 class Env(Scope):
     """
     Hancho has a bunch of 'global' variables that need to stay consistent and accesible to tasks
@@ -1869,7 +1890,7 @@ class Env(Scope):
     """
 
     def __init__(self) -> None:
-        env = Dict(
+        env = Globals(
             name    = "env",
             log     = ___,
             runner  = ___,
@@ -1929,7 +1950,7 @@ class Project(Scope):
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
     def init(self) -> None:
-        Expander.expand_all(self.__dict__)
+        Expander.expand_all(self)
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
@@ -1958,7 +1979,7 @@ class Repo(Scope):
         self._stat_db : dict[str, dict] = {}
 
     def init(self) -> None:
-        Expander.expand_all(self.__dict__)
+        Expander.expand_all(self)
         self.load_stat_db()
         env.project._repos.append(self)
 
@@ -2085,6 +2106,9 @@ class Repo(Scope):
 # ==================================================================================================
 # region Script
 
+class Locals(Dict):
+    pass
+
 class Script(Scope):
     """
     The Script class holds the self and local scopes we use when exec()ing the script.
@@ -2101,14 +2125,14 @@ class Script(Scope):
         self.root : Realpath = "{realpath(dirname(path))}" #type:ignore
         self.dest : Goodpath = "{join(repo.dest, relpath(script.root, repo.root))}" #type:ignore
 
-        self._locals   = {}
+        self._locals   = Locals()
         self._tasks    = []
 
         # FIXME we still need a test for load(script, test_these_script_args, and_also_these)
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
     def init(self) -> None:
-        Expander.expand_all(self.__dict__)
+        Expander.expand_all(self)
         env.repo._scripts.append(self)
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
@@ -2134,7 +2158,6 @@ class Script(Scope):
         Run the actual code inside the script, then merge the script's locals into the env.
         """
         with (
-            env.log.indenter(Log.VERBOSE, Log.ORANGE),
             chdir(self.root),
             open(str(self.path), encoding="utf-8") as file,
         ):
@@ -2176,8 +2199,6 @@ class Task(Scope):
         self.strict: bool           = "{build.strict}"   # type:ignore
 
         for m in [*args, kwargs]:
-            if not Utils.is_dict(m):
-                m = m.__dict__
             Utils.merge(self.__dict__, m)
 
         # Expand all input fields. These _must_ be expandable into filenames or tasks right now, as
@@ -2186,7 +2207,7 @@ class Task(Scope):
         # We can't expand the rest yet as commands or paths may depend on the paths of the output
         # files from the input tasks, which we don't know until the input tasks are complete.
 
-        ex = Expander(self.__dict__)
+        ex = Expander(self)
         self.cwd = Realpath(ex.expand(self.cwd))
 
         for k, v in self.__dict__.items():
@@ -2413,7 +2434,7 @@ class Task(Scope):
         await Utils.async_map_in_place(await_field, key = ___, val = self.__dict__)
 
     def expand_task(self) -> None:
-        ex = Expander(self.__dict__)
+        ex = Expander(self)
 
         self.log_task(Log.DEBUG, "Task before expand:\n")
         self.log_task(Log.DEBUG, Dumper.dump(self, fold=[Task, asyncio.Task, contextvars.Context], dump_private = True) + "\n")
@@ -2701,8 +2722,10 @@ def main() -> int:
     # Init env and load top script
 
     init(sys.argv, sys.stdout)
-    env.log.verbose(Log.ORANGE + f"┌─── Running top script {env.script.path}\n")
-    env.script.exec()
+    env.log.verbose(Log.ORANGE + f"{RANGE_START}Running top script {env.script.path}\n")
+    with env.log.indenter(Log.VERBOSE, Log.ORANGE):
+        env.script.exec()
+    env.log.verbose(Log.ORANGE + f"{RANGE_END}Script {env.script.path} done\n")
 
     # ------------------------------------
     # Build everything
