@@ -57,7 +57,7 @@ class TestTasks(unittest.TestCase):
             f"--project.file={__file__}",
             "--log.level=critical",
             #"--log.level=debug",
-            #"--log.level=trace",
+            "--log.level=trace",
             #"--log.wrap=True",
             "--build.max_errors=999",
             *extra_args
@@ -535,11 +535,11 @@ class TestTasks(unittest.TestCase):
             in_files=[],
             out_file="{flarp}",
         )
-        self.assertEqual(hancho.Expander(t).flarp, "flarp.txt")
-        self.assertEqual(hancho.Expander(t).gnarp, 1)
-        self.assertEqual(hancho.Expander(t).snarp, True)
+        self.assertEqual(hancho.Expander(t.__dict__).flarp, "flarp.txt")
+        self.assertEqual(hancho.Expander(t.__dict__).gnarp, 1)
+        self.assertEqual(hancho.Expander(t.__dict__).snarp, True)
 
-        ex = hancho.Expander(t)
+        ex = hancho.Expander(t.__dict__)
         barp = ex.barp
         barp = barp.expand_object
         self.assertIsInstance(barp, hancho.Dict)

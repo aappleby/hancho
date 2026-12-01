@@ -1,6 +1,5 @@
 import sys
 import unittest
-from typing import Any
 
 import hancho
 

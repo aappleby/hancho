@@ -40,7 +40,7 @@ import textwrap
 import time
 import traceback
 from collections import Counter, abc
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from contextlib import chdir, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from itertools import product
@@ -982,9 +982,11 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
     # expanded an outer Dict, and things will still Just Work.
     """
 
-    def __init__(self, object : Any) -> None:
-        self.expand_object: Any = object
-        self.expand_dict: dict = object if Utils.is_dict(object) else object.__dict__
+    def __init__(self, var : Any) -> None:
+        if not isinstance(var, dict):
+            assert isinstance(var, dict)
+        self.expand_object: Any = var
+        self.expand_dict: dict = var if Utils.is_dict(var) else var.__dict__
 
     # ====================================
     # Expander _must_ implement __getattr__ so that macros like "{script.foo}" work.
@@ -1061,13 +1063,13 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             return result
 
     @staticmethod
-    def expand_all(obj : Any) -> None:
-        ex = Expander(obj)
-        for key, old_val in obj.__dict__.items():
+    def expand_all(d : dict) -> None:
+        ex = Expander(d)
+        for key, old_val in d.items():
             if Utils.is_expandable(old_val):
                 new_val = ex.expand(old_val)
                 assert not Utils.is_expandable(new_val)
-                obj.__dict__[key] = new_val
+                d[key] = new_val
 
     # ==============================================================================================
     # Hancho's template expansions can cause infinite loops, so we need some simple complexity
@@ -1590,7 +1592,7 @@ class Runner:
         self.max_errors : int = "{build.max_errors}" #type:ignore
 
     def init(self) -> None:
-        Expander.expand_all(self)
+        Expander.expand_all(self.__dict__)
         self._core_sem  : asyncio.Semaphore = asyncio.Semaphore(self.max_jobs)
         self._core_lock : asyncio.Lock = asyncio.Lock()
         self._aio_done_queue : asyncio.Queue = asyncio.Queue()
@@ -1707,7 +1709,7 @@ class Project:
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
     def init(self) -> None:
-        Expander.expand_all(self)
+        Expander.expand_all(self.__dict__)
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
@@ -1736,7 +1738,7 @@ class Build:
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
     def init(self) -> None:
-        Expander.expand_all(self)
+        Expander.expand_all(self.__dict__)
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
@@ -1765,7 +1767,7 @@ class Repo:
         self._stat_db : dict[str, dict] = {}
 
     def init(self) -> None:
-        Expander.expand_all(self)
+        Expander.expand_all(self.__dict__)
         self.load_stat_db()
         env.project._repos.append(self)
 
@@ -1923,7 +1925,7 @@ class Task:
         # We can't expand the rest yet as commands or paths may depend on the paths of the output
         # files from the input tasks, which we don't know until the input tasks are complete.
 
-        ex = Expander(self)
+        ex = Expander(self.__dict__)
         self.cwd = Realpath(ex.expand(self.cwd))
 
         for k, v in self.__dict__.items():
@@ -2150,7 +2152,7 @@ class Task:
         await Utils.async_map_in_place(await_field, key = ___, val = self.__dict__)
 
     def expand_task(self) -> None:
-        ex = Expander(self)
+        ex = Expander(self.__dict__)
 
         self.log_task(Log.DEBUG, "Task before expand:\n")
         self.log_task(Log.DEBUG, Dumper.dump(self, fold=[Task, asyncio.Task, contextvars.Context], dump_private = True) + "\n")
@@ -2420,7 +2422,7 @@ class Script:
         Utils.merge_all(self.__dict__, *args, **kwargs)
 
     def init(self) -> None:
-        Expander.expand_all(self)
+        Expander.expand_all(self.__dict__)
         env.repo._scripts.append(self)
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
@@ -2512,7 +2514,7 @@ class Builtins(Dict):
 
     @staticmethod
     def _load(raw_file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
-        real_file = Realpath(Expander(env.script).expand(raw_file))
+        real_file = Realpath(Expander(env.script.__dict__).expand(raw_file))
 
         # Check if the requested script + args is a duplicate.
         dedupe_dict = Dict(*args, file = real_file, **kwargs)
