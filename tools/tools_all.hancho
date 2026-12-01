@@ -1,6 +1,6 @@
 # tools/tools_all.hancho
 
-tools_base  = load_script("base.hancho")
-tools_fpga  = load_script("fpga.hancho")
-tools_riscv = load_script("riscv.hancho")
-tools_wasm  = load_script("wasm.hancho")
+tools_base  = load_script("tools_base.hancho")
+tools_fpga  = load_script("tools_fpga.hancho")
+tools_riscv = load_script("tools_riscv.hancho")
+tools_wasm  = load_script("tools_wasm.hancho")

@@ -57,7 +57,7 @@ class TestTasks(unittest.TestCase):
             f"--project.file={__file__}",
             "--log.level=critical",
             #"--log.level=debug",
-            "--log.level=trace",
+            #"--log.level=trace",
             #"--log.wrap=True",
             "--build.max_errors=999",
             *extra_args

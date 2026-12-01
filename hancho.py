@@ -1007,26 +1007,24 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
     # ------------------------------------
 
     def find(self, key : str) -> Any:
-        cursor : Any = self.expand_object
-
-        # "local" and "enclosing" scope
+        # user-provided scope + __up__ chain
+        cursor = self.expand_dict
         while cursor is not None:
-            if isinstance(cursor, dict):
-                guts = cursor
-            elif hasattr(cursor, "__dict__"):
-                guts = cursor.__dict__
-            else:
-                guts = cursor
-            assert isinstance(guts, Mapping)
-
-            if key in guts:
-                return guts[key]
-            elif "__up__" in guts:
-                next = guts["__up__"]
+            if key in cursor:
+                return cursor[key]
+            elif "__up__" in cursor:
+                next = cursor["__up__"]
                 self.trace_up(cursor, next, "get", key)
                 cursor = next
             else:
                 break
+
+        # "local" scope
+        if env.script is not ___:
+            locals = env.script._locals
+            self.trace_up(cursor, locals, "get", key)
+            if key in locals:
+                return locals[key]
 
         # "global" scope
         self.trace_up(cursor, env.get(), "get", key)
@@ -1043,12 +1041,6 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
     # ------------------------------------
 
     def internal_get(self, key : str) -> Any:
-        if key == "build":
-            pass
-
-        if key == "repo":
-            pass
-
         result = ___
 
         try:
@@ -2550,15 +2542,23 @@ class Builtins(Dict):
 
     @staticmethod
     def load_script(file : str, *args : Any, **kwargs : Any) -> Script:
-        with env.fork():
+        token = ___
+        try:
+            token = env.fork()
             Builtins._load(file, False, *args, **kwargs)
             return env.script
+        finally:
+            env.reset(token)
 
     @staticmethod
     def load_repo(file : str, *args : Any, **kwargs : Any) -> Script:
-        with env.fork():
+        token = ___
+        try:
+            token = env.fork()
             Builtins._load(file, True, *args, **kwargs)
             return env.script
+        finally:
+            env.reset(token)
 
     @staticmethod
     def start_build() -> int:
@@ -2638,6 +2638,9 @@ class Env:
 
     def set(self, env : Dict) -> contextvars.Token[Dict]:
         return self._cv.set(env)
+
+    def reset(self, token : contextvars.Token[Dict]) -> None:
+        return self._cv.reset(token)
 
     def fork(self) -> contextvars.Token:
         """When we load a new script, it gets a fresh copy of its parent script's env via fork()."""
