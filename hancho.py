@@ -819,10 +819,10 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
     # expanded an outer Dict, and things will still Just Work.
     """
 
-    def __init__(self, scope : dict) -> None:
-        if not isinstance(scope, dict):
-            assert isinstance(scope, dict)
-        self.scope = scope
+    def __init__(self, scope : dict | Scope) -> None:
+        if not isinstance(scope, (dict, Scope)):
+            raise TypeError(type(scope))
+        self.scope : dict | Scope = scope
 
     # ====================================
     # Expander _must_ implement __getattr__ so that macros like "{script.foo}" work.
@@ -846,14 +846,19 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
     def find(self, key : str) -> Any:
         # user-provided scope + __up__ chain
-        cursor : dict = self.scope
+        cursor : dict | Scope = self.scope
         while cursor is not None:
+            if not isinstance(cursor, (dict, Scope)):
+                raise TypeError(type(cursor))
+
+            if isinstance(cursor, Scope):
+                cursor = cursor.__dict__
+
             if key in cursor:
                 return cursor[key]
             elif "__up__" in cursor:
                 next = cursor["__up__"]
-                assert isinstance(next, dict)
-                self.trace_up(cursor, next, "get", key)
+                self.trace_up(next, "get", key)
                 cursor = next
             else:
                 break
@@ -861,17 +866,17 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
         # "local" scope
         if env.script is not ___:
             locals = env.script._locals
-            self.trace_up(cursor, locals, "get", key)
+            self.trace_up(locals, "get", key)
             if key in locals:
                 return locals[key]
 
         # "global" scope
-        self.trace_up(cursor, env.get(), "get", key)
+        self.trace_up(env.get(), "get", key)
         if key in env.get():
             return env.get()[key]
 
         # "builtins" scope
-        self.trace_up(cursor, env.builtins, "get", key)
+        self.trace_up(env.builtins, "get", key)
         if key in env.builtins:
             return env.builtins[key]
 
@@ -1055,7 +1060,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         return Expander.SplitCount(literals = literals, macros = macros)
 
-    def trace_start(self, scope : dict, action : str, arg : Any) -> None: #pragma: no cover
+    def trace_start(self, scope : dict | Scope, action : str, arg : Any) -> None: #pragma: no cover
         #if 'log' not in env: return
         if env.log._level_int > Log.TRACE: return
 
@@ -1086,7 +1091,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             env.log.trace(f"{indent_color}{scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET}\n")
             env.log.indent(indent_color)
 
-    def trace_up(self, scope : dict, up : dict, action : str, arg : str) -> None: #pragma: no cover
+    def trace_up(self, up : dict | Scope, action : str, arg : str) -> None: #pragma: no cover
         #if 'log' not in env: return
         if env.log._level_int > Log.TRACE: return
 
@@ -1096,7 +1101,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         env.log.trace(f"{up_color}^{up_tag}.{action_color}{action}({arg}){Log.RESET}\n")
 
-    def trace_end(self, scope : dict, action : str, arg : Any, result : Any) -> None: #pragma: no cover
+    def trace_end(self, scope : dict | Scope, action : str, arg : Any, result : Any) -> None: #pragma: no cover
         #if 'log' not in env: return
         if env.log._level_int > Log.TRACE: return
 
