@@ -1,0 +1,6 @@
+
+foo = 1
+scope = Dict()
+ex = Expander(scope)
+result = ex.expand("{script.foo}")
+assert result == 1

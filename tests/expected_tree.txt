@@ -1,0 +1,49 @@
+build
+├── examples
+│   ├── bazel-cpp-tutorial
+│   │   ├── stage1
+│   │   │   └── main
+│   │   │       ├── hello-world
+│   │   │       ├── hello-world.d
+│   │   │       └── hello-world.o
+│   │   ├── stage2
+│   │   │   └── main
+│   │   │       ├── hello-greet2.a
+│   │   │       ├── hello-greet.d
+│   │   │       ├── hello-greet.o
+│   │   │       ├── hello-world.a
+│   │   │       ├── hello-world.d
+│   │   │       └── hello-world.o
+│   │   └── stage3
+│   │       ├── lib
+│   │       │   ├── hello-time.a
+│   │       │   ├── hello-time.d
+│   │       │   └── hello-time.o
+│   │       └── main
+│   │           ├── hello-greet
+│   │           ├── hello-greet.d
+│   │           ├── hello-greet.o
+│   │           ├── hello-world
+│   │           ├── hello-world.d
+│   │           └── hello-world.o
+│   ├── dynamic_dependencies
+│   │   └── filelist
+│   │       ├── filelist.txt
+│   │       ├── result2.txt
+│   │       └── result.txt
+│   ├── hello_gtk
+│   │   ├── hello_gtk
+│   │   ├── main.d
+│   │   └── main.o
+│   ├── hello_world
+│   │   ├── hello_world
+│   │   ├── main.d
+│   │   ├── main.o
+│   │   ├── util.d
+│   │   └── util.o
+│   └── subrepos
+│       ├── main
+│       └── main.o
+└── hancho.json
+
+15 directories, 32 files

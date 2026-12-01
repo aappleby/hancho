@@ -2,8 +2,7 @@ import sys
 import unittest
 
 import hancho
-
-#from typing import cast
+from hancho import Dict
 
 # --------------------------------------------------------------------------------------------------
 
@@ -35,6 +34,30 @@ class TestTemplates(unittest.TestCase):
         for b in bad_types:
             with self.assertRaises(TypeError):
                 d.expand(b)
+
+    def test_tagged_vs_untagged(self) -> None:
+        """
+        Expansion should continue inside a class tagged with hancho.Scope and should _not_ continue
+        in an unmarked class.
+        """
+        class Tagged(hancho.Scope):
+            def __init__(self) -> None:
+                self.bar = 1
+                self.baz = "{bar}"
+
+        class Untagged:
+            def __init__(self) -> None:
+                self.bar = 1
+                self.baz = "{bar}"
+
+        dict1 = Dict(val = Tagged())
+        dict2 = Dict(val = Untagged())
+
+        result1 = hancho.Expander(dict1).expand("{val.baz}")
+        result2 = hancho.Expander(dict2).expand("{val.baz}")
+
+        self.assertEqual(result1, 1)
+        self.assertEqual(result2, "{bar}")
 
     def test_missing_sentinel(self) -> None:
         """The ___ missing-value placeholder should cause expansion to fail."""

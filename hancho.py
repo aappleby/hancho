@@ -52,9 +52,10 @@ from typing import (
     NoReturn,
     Self,
     TextIO,
-    TypeIs,
     cast,
 )
+
+from typing_extensions import TypeIs
 
 # endregion
 # ==================================================================================================
@@ -130,8 +131,8 @@ ___ : Any = Sentinel("MISSING")
 
 # Special characters for drawing trees and nested scopes
 
-VBAR = "┃"
-HBAR = "━"
+VBAR     = "┃"
+HBAR     = "━"
 TLCORNER = "┏"
 BLCORNER = "┗"
 
@@ -469,8 +470,9 @@ class Log:
     GRAY2   = Utils.hex_to_ansi(0x666666)
     GRAY3   = Utils.hex_to_ansi(0x999999)
     GRAY4   = Utils.hex_to_ansi(0xCCCCCC)
-    RESET   = Utils.hex_to_ansi(0x000000)
     WHITE   = Utils.hex_to_ansi(0xFFFFFF)
+
+    RESET   = Utils.hex_to_ansi(0x000000)
 
     TRACE    = 0
     DEBUG    = 10
@@ -912,7 +914,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             # We _must_ try to expand this string in the context of the _current_ expander before
             # returning it to the caller - see 'test_read_nested_c_first'.
             return self.expand(result)
-        elif isinstance(result, dict):
+        elif isinstance(result, (dict, Scope)):
             return Expander(result)
         else:
             return result
@@ -1122,21 +1124,23 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         scope_tag    = Utils.instance_tag(scope)
         scope_color  = Utils.obj_to_ansi_color(scope)
-        action_color = Log.RESET
         indent_color = env.log._indent_stack[-1]
 
         env.log.dedent()
 
-        if action == "expand":
-            arg = repr(arg)
-            action_color = Utils.hex_to_ansi(0xFFAAAA)
-        elif action == "eval":
-            arg = repr(arg)
-            action_color = Utils.hex_to_ansi(0xAAFFAA)
-        elif action == "get":
-            action_color = Utils.hex_to_ansi(0xAAAAFF)
-        elif action == "range":
-            action_color = Utils.hex_to_ansi(0xFFFFFF)
+        arg = repr(arg)
+
+        #action_color = Log.RESET
+        #if action == "expand":
+        #    arg = repr(arg)
+        #    action_color = Utils.hex_to_ansi(0xFFAAAA)
+        #elif action == "eval":
+        #    arg = repr(arg)
+        #    action_color = Utils.hex_to_ansi(0xAAFFAA)
+        #elif action == "get":
+        #    action_color = Utils.hex_to_ansi(0xAAAAFF)
+        #elif action == "range":
+        #    action_color = Utils.hex_to_ansi(0xFFFFFF)
 
         if isinstance(result, Expander):
             result = result.scope
@@ -1737,7 +1741,7 @@ class Builtins(Dict):
         dedupe_dict = Dict(*args, file = real_file, **kwargs)
         dedupe_key = Dumper.any_to_key(dedupe_dict)
         if dupe := env.project._dedupe.get(dedupe_key, None):
-            env.log.verbose(Log.LIME + f"Deduped {env.script.path}\n")
+            env.log.verbose(Log.LIME + f"Deduped {Path.relpath(env.script.path, Goodpath(os.getcwd()))}\n")
             env.script = dupe
             return dupe
 
@@ -1752,10 +1756,12 @@ class Builtins(Dict):
 
         env.project._dedupe[dedupe_key] = env.script
 
-        env.log.verbose(Log.ORANGE + f"{RANGE_START}Running script {env.script.path}\n")
+        #env.log.verbose(Log.ORANGE + f"{RANGE_START}Running script {env.script.path}\n")
+        env.log.verbose(Log.ORANGE + f"Running script {Log.RESET}{Path.relpath(env.script.path, Goodpath(os.getcwd()))}\n")
         with env.log.indenter(Log.VERBOSE, Log.ORANGE):
             env.script.exec()
-        env.log.verbose(Log.ORANGE + f"{RANGE_END}Script {env.script.path} done\n")
+        #env.log.verbose(Log.ORANGE + f"{RANGE_END}Script {env.script.path} done\n")
+        #env.log.verbose(Log.ORANGE + f"{RANGE_END}\n")
         return env.script
 
     @staticmethod
@@ -2691,7 +2697,8 @@ def init(argv : list[str], stdout : TextIO) -> None:
     file  = flags.project.get('file', "build.hancho")
     log   = Log(flags.log)
 
-    log.verbose(Log.GRAY3 + f"Command line : {" ".join(sys.argv)}\n")
+    args = " ".join(sys.argv)
+    log.verbose(Log.GRAY3 + f"Command line : {args}\n")
     log.verbose(Log.GRAY3 + "Verbose mode on\n")
     log.debug  (Log.GRAY3 + "Debug mode on\n")
     log.trace  (Log.GRAY3 + "Trace mode on\n")
@@ -2722,10 +2729,10 @@ def main() -> int:
     # Init env and load top script
 
     init(sys.argv, sys.stdout)
-    env.log.verbose(Log.ORANGE + f"{RANGE_START}Running top script {env.script.path}\n")
+    env.log.verbose(Log.ORANGE + f"Running top script {Log.RESET}{Path.relpath(env.script.path, Goodpath(os.getcwd()))}\n")
     with env.log.indenter(Log.VERBOSE, Log.ORANGE):
         env.script.exec()
-    env.log.verbose(Log.ORANGE + f"{RANGE_END}Script {env.script.path} done\n")
+    #env.log.verbose(Log.ORANGE + f"Script {env.script.path} done\n")
 
     # ------------------------------------
     # Build everything
