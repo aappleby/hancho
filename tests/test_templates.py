@@ -1,4 +1,6 @@
+import sys
 import unittest
+from typing import Any
 
 import hancho
 
@@ -7,6 +9,14 @@ import hancho
 # --------------------------------------------------------------------------------------------------
 
 class TestTemplates(unittest.TestCase):
+
+    def setUp(self) -> None:
+        # Always wipe the build dir before a test, but make sure we're in the right dir.
+        args = [
+            f"--project.file={__file__}",
+            "--log.level=critical"
+        ]
+        hancho.init(args, sys.stdout)
 
     def test_basic_eval(self) -> None:
         d = hancho.Dict(a = 1, b = 2)

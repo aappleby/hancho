@@ -1051,17 +1051,14 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         if result is ___:
             raise KeyError(key)
-
-        if isinstance(result, str):
+        elif isinstance(result, str):
+            # We _must_ try to expand this string in the context of the _current_ expander before
+            # returning it to the caller - see 'test_read_nested_c_first'.
             return self.expand(result)
-
-        if isinstance(result, dict):
+        elif isinstance(result, dict):
             return Expander(result)
-
-        if hasattr(result, "__dict__") and not callable(result):
-            return Expander(result)
-
-        return result
+        else:
+            return result
 
     @staticmethod
     def expand_all(obj : Any) -> None:
