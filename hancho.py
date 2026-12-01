@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import builtins as _builtins
 import colorsys
 import contextvars
 import functools
@@ -59,7 +58,7 @@ from typing import (
 
 # endregion
 # ==================================================================================================
-# region Constants and types
+# region Constants and base types
 
 sys.modules["hancho"] = sys.modules[__name__]
 sys.modules["hancho"].path = __file__ # type: ignore
@@ -98,9 +97,9 @@ opaque_types = (GeneratorType, contextvars.Context, asyncio.Task, ModuleType, ty
 # We generally don't need to see the contents of these in a dump.
 default_folds = ["_dedupe", "_repos", "_scripts", "_tasks", "builtins", asyncio.Task]
 
-# endregion
-# ==================================================================================================
-# region Sentinel
+# Inheriting from this tags a class as 'you can use this for name resolution'
+class Scope:
+    pass
 
 class Sentinel: # pragma: no cover
     """
@@ -264,8 +263,8 @@ class Utils:
 
     @staticmethod
     def instance_tag(obj : Any) -> str:
-        if isinstance(obj, Expander):
-            obj = obj.expand_object
+        #if isinstance(obj, Expander):
+        #    obj = obj.scope
 
         result : str = ""
 
@@ -796,169 +795,7 @@ class Blocks(list[Literal | Macro]):
     pass
 
 # endregion
-# ==================================================================================================
-# region Stats
 
-class Stats:
-    """
-    Build statistics and tracking vars for template expansion to catch infinite loops/recursion
-    """
-    def __init__(self) -> None:
-        self.stat_calls = 0
-        self.hash_calls = 0
-        self.hash_bytes = 0
-        self.hash_time : float = 0
-        self.expand_depth = 0
-        self.expand_evals = 0
-        self.tasks_created = 0
-        self.tasks_enabled = 0
-        self.tasks_started = 0
-        self.tasks_finished = 0
-        self.tasks_broken = 0
-        self.tasks_failed = 0
-        self.tasks_cancelled = 0
-        self.tasks_skipped = 0
-        self.build_reasons = Counter()
-
-    def __dump__(self, key : str, opts : Dumper.Opts) -> str:
-        return Dumper._dump_scope(key, self, opts)
-
-# endregion
-# ==================================================================================================
-# region Flags
-
-class Flags(Dict):
-    pass
-
-def parse_flags(*argv : str) -> Flags:
-    """
-    Command-line flag handling. The argparse library handles known flags, but the user can also
-    use arbitrary "--foo.bar.baz=12" flags as well, which will turn into env.foo.bar.baz.
-    """
-
-    flags = Flags(project=Dict(), build=Dict(), log=Dict(), extra=Dict())
-
-    if len(argv) > 0 and "hancho.py" in argv[0]:
-        argv = argv[1:]
-
-    # ------------------------------------
-    # fmt: off
-
-    desc = textwrap.dedent("""
-    ================================================================================
-                    Hancho is a simple, pleasant build system
-    ================================================================================
-    """)
-
-    levels: list[str] = ["trace", "debug", "verbose", "info", "warning", "error", "critical", "quiet"]
-
-    def str_to_bool(v : str) -> bool:
-        if v.lower() in ("yes", "true", "t", "y", "1"): return True
-        if v.lower() in ("no", "false", "f", "n", "0"): return False
-        raise argparse.ArgumentTypeError("Not a bool")
-
-    parser = argparse.ArgumentParser(description = desc, formatter_class = argparse.RawDescriptionHelpFormatter)
-
-    parser.add_argument("project.targets",     nargs="*",           help = "The names or partial names of targets to build")
-
-    parser.add_argument("--project.opts",      type=str,            help = "File containing JSON that will be used as additional options")
-    parser.add_argument("--project.name",      type=str,            help = "Name of the whole build project, if you don't want it to be 'project'")
-    parser.add_argument("--project.file",      type=str,            help = "Path to the .hancho file that starts the build.")
-    parser.add_argument("--project.root",      type=str,            help = "The top script runs in this directory.")
-
-    parser.add_argument("--build.dir",         type=str,            help = "The name of the directory to put output files in.")
-    parser.add_argument("--build.tag",         type=str,            help = "Tagged builds will have separate subdirectories under the build directory.")
-    parser.add_argument("--build.force",       type=str_to_bool,    help = "Rebuild targets even if they're clean.")
-    parser.add_argument("--build.all_targets", type=str_to_bool,    help = "Build every task in every repo.")
-    parser.add_argument("--build.dry_run",     type=str_to_bool,    help = "Dry run - Do everything except actually run commands.")
-    parser.add_argument("--build.strict",      type=str_to_bool,    help = "Strict mode, slightly more error checking to catch footguns.")
-    parser.add_argument("--build.max_errors",  type=int,            help = "The maximum number of task errors we tolerate before abandoning the build")
-    parser.add_argument("--build.max_jobs",    type=int,            help = "Run a maximum of N jobs in parallel.")
-
-    parser.add_argument("--log.level",         choices=levels,      help = "Select verbosity level.")
-    parser.add_argument("--log.wrap",          type=str_to_bool,    help = "Wrap lines around the console instead of clipping them")
-    parser.add_argument("--log.color",         type=str_to_bool,    help = "Colorize output")
-    parser.add_argument("--log.timestamp",     type=str_to_bool,    help = "Timestamp each log line")
-    parser.add_argument("--log.width",         type=int,            help = "Max width (in characters) of the log if not wrapping lines")
-    #parser.add_argument("--log.stdout",        type=str,            help = "Redirect the log's output to this filename")
-
-    # FIXME test -C
-
-    parser.add_argument("-o", dest="project.opts",      type=str,            help = "--project.opts=<file>")
-    parser.add_argument("-f", dest="project.file",      type=str,            help = "--project.file=<file>")
-    parser.add_argument("-C", dest="project.root",      type=str,            help = "--project.root=<path>")
-    parser.add_argument("-a", dest="build.all_targets", action='store_const', const = True, help = "--build.all_targets=True")
-    parser.add_argument("-n", dest="build.dry_run",     action='store_const', const = True, help = "--build.dry_run=True")
-    parser.add_argument("-w", dest="log.wrap",          action='store_const', const = True, help = "--log.wrap=True")
-    parser.add_argument("-j", dest="build.max_jobs",    type=int,            help = "--build.max_jobs=<N>")
-    parser.add_argument("-l", dest="log.level",         choices=levels,      help = "--log.level=<level>")
-
-    (argv_namespace, unrecognized) = parser.parse_known_args(args=argv)
-    argv_vars = vars(argv_namespace)
-
-    # fmt: on
-    # ------------------------------------
-
-    def set_by_path(lhs : Any, key : str, val : Any) -> None:
-        if val is None:
-            return
-
-        parts: list[str] = key.split(".")
-
-        # Flags we don't know about get shunted to flags.extra
-        if parts[0] not in flags:
-            parts = ['extra', *parts]
-
-        for part in parts[:-1]:
-            if part not in lhs:
-                lhs[part] = Dict()
-            lhs = lhs[part]
-        lhs[parts[-1]] = val
-
-    # ------------------------------------
-    # Load flags from opt_file if present
-
-    if (opt_file_name := argv_vars.get("project.opts", None)) and os.path.exists(opt_file_name):
-        with open(str(opt_file_name)) as f:
-            try:
-                opt_file = json.load(f)
-                for k, v in opt_file.items():
-                    set_by_path(flags, k, v)
-            except Exception as _:
-                print(f"Opt file {opt_file_name!r} invalid!\n")
-                traceback.print_exc()
-
-    # ------------------------------------
-    # Add argv_vars
-
-    for k, v in argv_vars.items():
-        set_by_path(flags, k, v)
-
-    # ------------------------------------
-    # Unrecognized command line flags also become config fields if they are flag-like.
-    # Naked flags become {"name":True}, number types become numbers, "true" and "false"
-    # become bools (regardless of capitalization), everything else becomes a string.
-
-    for chunk in unrecognized:
-        if match := re.match(pattern=r"--([^=]+)=(.+)", string=chunk):
-            key:str = match.group(1)
-            val:str = match.group(2)
-            val:str = val.lower()
-
-            def convert(val : Any) -> Any:
-                converters = [str_to_bool, int, float, lambda x : x]
-                for c in converters:
-                    try:
-                        return c(val)
-                    except Exception as _:
-                        pass
-                return None
-
-            set_by_path(flags, key, convert(val))
-
-    return flags
-
-# endregion
 # ==================================================================================================
 # region Expander
 
@@ -982,11 +819,10 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
     # expanded an outer Dict, and things will still Just Work.
     """
 
-    def __init__(self, var : Any) -> None:
-        if not isinstance(var, dict):
-            assert isinstance(var, dict)
-        self.expand_object: Any = var
-        self.expand_dict: dict = var if Utils.is_dict(var) else var.__dict__
+    def __init__(self, scope : dict) -> None:
+        if not isinstance(scope, dict):
+            assert isinstance(scope, dict)
+        self.scope = scope
 
     # ====================================
     # Expander _must_ implement __getattr__ so that macros like "{script.foo}" work.
@@ -1010,12 +846,13 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
     def find(self, key : str) -> Any:
         # user-provided scope + __up__ chain
-        cursor = self.expand_dict
+        cursor : dict = self.scope
         while cursor is not None:
             if key in cursor:
                 return cursor[key]
             elif "__up__" in cursor:
                 next = cursor["__up__"]
+                assert isinstance(next, dict)
                 self.trace_up(cursor, next, "get", key)
                 cursor = next
             else:
@@ -1034,9 +871,9 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             return env.get()[key]
 
         # "builtins" scope
-        self.trace_up(cursor, builtins, "get", key)
-        if key in builtins:
-            return builtins[key]
+        self.trace_up(cursor, env.builtins, "get", key)
+        if key in env.builtins:
+            return env.builtins[key]
 
         raise KeyError(key)
 
@@ -1046,10 +883,10 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
         result = ___
 
         try:
-            self.trace_start(self, "get", key)
+            self.trace_start(self.scope, "get", key)
             result = self.find(key)
         finally:
-            self.trace_end(self, "get", key, result)
+            self.trace_end(self.scope, "get", key, result)
 
         if result is ___:
             raise KeyError(key)
@@ -1119,7 +956,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
                 # If there's only one literal block, return var instead of the block as var is a
                 # str and blocks[0] is a Literal
                 elif literals == 1 and macros == 0:
-                    return var.expand_object if isinstance(var, Expander) else var
+                    return var.scope if isinstance(var, Expander) else var
 
                 # If there's only one macro block, eval it unless we've done too many evals already.
                 elif literals == 0 and macros == 1:
@@ -1130,7 +967,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
                     env.stats.expand_evals = old_evals + 1
 
                     try:
-                        self.trace_start(self.expand_object, "eval", block)
+                        self.trace_start(self.scope, "eval", block)
                         exp = block[1:-1]
                         var = eval(exp, {}, self)
                     except RecursionError:
@@ -1140,7 +977,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
                         env.log.trace(f"Eval failed because {_!r}\n")
                         env.log.trace("\n")
                     finally:
-                        self.trace_end(self.expand_object, "eval", block, var)
+                        self.trace_end(self.scope, "eval", block, var)
 
                 # Otherwise we're doing a template expansion.
                 # Note that we want to _expand_ each macro in the template and not _eval_ them -
@@ -1154,7 +991,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
                 else:
                     if not trace_started:
                         trace_started = True
-                        self.trace_start(self.expand_object, "expand", var)
+                        self.trace_start(self.scope, "expand", var)
                     for i, block in enumerate(blocks):
                         if isinstance(block, Macro):
                             blocks[i] = self.expand(block)
@@ -1162,13 +999,13 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         finally:
             if trace_started:
-                self.trace_end(self.expand_object, "expand", text, var)
+                self.trace_end(self.scope, "expand", text, var)
             env.stats.expand_depth = old_depth
             if old_depth == 0:
                 # We just finished an expansion - reset the eval budget
                 env.stats.expand_evals = 0
 
-        var = var.expand_object if isinstance(var, Expander) else var
+        var = var.scope if isinstance(var, Expander) else var
         return var
 
     # ==============================================================================================
@@ -1218,7 +1055,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         return Expander.SplitCount(literals = literals, macros = macros)
 
-    def trace_start(self, scope : Any, action : str, arg : Any) -> None: #pragma: no cover
+    def trace_start(self, scope : dict, action : str, arg : Any) -> None: #pragma: no cover
         #if 'log' not in env: return
         if env.log._level_int > Log.TRACE: return
 
@@ -1249,7 +1086,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             env.log.trace(f"{indent_color}{scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET}\n")
             env.log.indent(indent_color)
 
-    def trace_up(self, scope : Any, up : Any, action : str, arg : str) -> None: #pragma: no cover
+    def trace_up(self, scope : dict, up : dict, action : str, arg : str) -> None: #pragma: no cover
         #if 'log' not in env: return
         if env.log._level_int > Log.TRACE: return
 
@@ -1259,7 +1096,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         env.log.trace(f"{up_color}^{up_tag}.{action_color}{action}({arg}){Log.RESET}\n")
 
-    def trace_end(self, scope : Any, action : str, arg : Any, result : Any) -> None: #pragma: no cover
+    def trace_end(self, scope : dict, action : str, arg : Any, result : Any) -> None: #pragma: no cover
         #if 'log' not in env: return
         if env.log._level_int > Log.TRACE: return
 
@@ -1282,7 +1119,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             action_color = Utils.hex_to_ansi(0xFFFFFF)
 
         if isinstance(result, Expander):
-            result = result.expand_object
+            result = result.scope
 
         if action == "range":
             env.log.trace(f"{Log.WHITE}└── {scope_color}{scope_tag}{Log.RESET} end {arg}\n")
@@ -1688,37 +1525,275 @@ class Runner:
         return 1 if (env.stats.tasks_failed or env.stats.tasks_broken) else 0
 
 # endregion
+
 # ==================================================================================================
-# region Project
+# region Flags
 
-class Project:
+class Flags(Dict):
+    pass
+
+def parse_flags(*argv : str) -> Flags:
     """
-    Top level of the project->repo->script->task tree.
+    Command-line flag handling. The argparse library handles known flags, but the user can also
+    use arbitrary "--foo.bar.baz=12" flags as well, which will turn into env.foo.bar.baz.
     """
-    def __init__(self, *args : dict[str, Any], file : str, **kwargs : Any) -> None:
-        self.name : str          = "project@" + Path.basename(file)
-        self.file : str          = file
-        self.path : Realpath     = "{realpath(file)}"  # type:ignore
-        self.root : Realpath     = "{dirname(resolve(project.file))}" #type:ignore
-        self.targets : list[str] = []
 
-        self._all_outputs : set[Goodpath] = set()
-        self._dedupe = {}
-        self._repos : list[Repo] = []
+    flags = Flags(project=Dict(), build=Dict(), log=Dict(), extra=Dict())
 
-        Utils.merge_all(self.__dict__, *args, **kwargs)
+    if len(argv) > 0 and "hancho.py" in argv[0]:
+        argv = argv[1:]
 
-    def init(self) -> None:
-        Expander.expand_all(self.__dict__)
+    # ------------------------------------
+    # fmt: off
 
-    def __dump__(self, key : str, opts : Dumper.Opts) -> str:
-        return Dumper._dump_scope(key, self, opts)
+    desc = textwrap.dedent("""
+    ================================================================================
+                    Hancho is a simple, pleasant build system
+    ================================================================================
+    """)
+
+    levels: list[str] = ["trace", "debug", "verbose", "info", "warning", "error", "critical", "quiet"]
+
+    def str_to_bool(v : str) -> bool:
+        if v.lower() in ("yes", "true", "t", "y", "1"): return True
+        if v.lower() in ("no", "false", "f", "n", "0"): return False
+        raise argparse.ArgumentTypeError("Not a bool")
+
+    parser = argparse.ArgumentParser(description = desc, formatter_class = argparse.RawDescriptionHelpFormatter)
+
+    parser.add_argument("project.targets",     nargs="*",           help = "The names or partial names of targets to build")
+
+    parser.add_argument("--project.opts",      type=str,            help = "File containing JSON that will be used as additional options")
+    parser.add_argument("--project.name",      type=str,            help = "Name of the whole build project, if you don't want it to be 'project'")
+    parser.add_argument("--project.file",      type=str,            help = "Path to the .hancho file that starts the build.")
+    parser.add_argument("--project.root",      type=str,            help = "The top script runs in this directory.")
+
+    parser.add_argument("--build.dir",         type=str,            help = "The name of the directory to put output files in.")
+    parser.add_argument("--build.tag",         type=str,            help = "Tagged builds will have separate subdirectories under the build directory.")
+    parser.add_argument("--build.force",       type=str_to_bool,    help = "Rebuild targets even if they're clean.")
+    parser.add_argument("--build.all_targets", type=str_to_bool,    help = "Build every task in every repo.")
+    parser.add_argument("--build.dry_run",     type=str_to_bool,    help = "Dry run - Do everything except actually run commands.")
+    parser.add_argument("--build.strict",      type=str_to_bool,    help = "Strict mode, slightly more error checking to catch footguns.")
+    parser.add_argument("--build.max_errors",  type=int,            help = "The maximum number of task errors we tolerate before abandoning the build")
+    parser.add_argument("--build.max_jobs",    type=int,            help = "Run a maximum of N jobs in parallel.")
+
+    parser.add_argument("--log.level",         choices=levels,      help = "Select verbosity level.")
+    parser.add_argument("--log.wrap",          type=str_to_bool,    help = "Wrap lines around the console instead of clipping them")
+    parser.add_argument("--log.color",         type=str_to_bool,    help = "Colorize output")
+    parser.add_argument("--log.timestamp",     type=str_to_bool,    help = "Timestamp each log line")
+    parser.add_argument("--log.width",         type=int,            help = "Max width (in characters) of the log if not wrapping lines")
+    #parser.add_argument("--log.stdout",        type=str,            help = "Redirect the log's output to this filename")
+
+    # FIXME test -C
+
+    parser.add_argument("-o", dest="project.opts",      type=str,            help = "--project.opts=<file>")
+    parser.add_argument("-f", dest="project.file",      type=str,            help = "--project.file=<file>")
+    parser.add_argument("-C", dest="project.root",      type=str,            help = "--project.root=<path>")
+    parser.add_argument("-a", dest="build.all_targets", action='store_const', const = True, help = "--build.all_targets=True")
+    parser.add_argument("-n", dest="build.dry_run",     action='store_const', const = True, help = "--build.dry_run=True")
+    parser.add_argument("-w", dest="log.wrap",          action='store_const', const = True, help = "--log.wrap=True")
+    parser.add_argument("-j", dest="build.max_jobs",    type=int,            help = "--build.max_jobs=<N>")
+    parser.add_argument("-l", dest="log.level",         choices=levels,      help = "--log.level=<level>")
+
+    (argv_namespace, unrecognized) = parser.parse_known_args(args=argv)
+    argv_vars = vars(argv_namespace)
+
+    # fmt: on
+    # ------------------------------------
+
+    def set_by_path(lhs : Any, key : str, val : Any) -> None:
+        if val is None:
+            return
+
+        parts: list[str] = key.split(".")
+
+        # Flags we don't know about get shunted to flags.extra
+        if parts[0] not in flags:
+            parts = ['extra', *parts]
+
+        for part in parts[:-1]:
+            if part not in lhs:
+                lhs[part] = Dict()
+            lhs = lhs[part]
+        lhs[parts[-1]] = val
+
+    # ------------------------------------
+    # Load flags from opt_file if present
+
+    if (opt_file_name := argv_vars.get("project.opts", None)) and os.path.exists(opt_file_name):
+        with open(str(opt_file_name)) as f:
+            try:
+                opt_file = json.load(f)
+                for k, v in opt_file.items():
+                    set_by_path(flags, k, v)
+            except Exception as _:
+                print(f"Opt file {opt_file_name!r} invalid!\n")
+                traceback.print_exc()
+
+    # ------------------------------------
+    # Add argv_vars
+
+    for k, v in argv_vars.items():
+        set_by_path(flags, k, v)
+
+    # ------------------------------------
+    # Unrecognized command line flags also become config fields if they are flag-like.
+    # Naked flags become {"name":True}, number types become numbers, "true" and "false"
+    # become bools (regardless of capitalization), everything else becomes a string.
+
+    for chunk in unrecognized:
+        if match := re.match(pattern=r"--([^=]+)=(.+)", string=chunk):
+            key:str = match.group(1)
+            val:str = match.group(2)
+            val:str = val.lower()
+
+            def convert(val : Any) -> Any:
+                converters = [str_to_bool, int, float, lambda x : x]
+                for c in converters:
+                    try:
+                        return c(val)
+                    except Exception as _:
+                        pass
+                return None
+
+            set_by_path(flags, key, convert(val))
+
+    return flags
+
+# endregion
+# ==================================================================================================
+# region Builtins
+
+class Builtins(Dict):
+    """
+    Hancho manages its own set of builtins, which is just the default Python builtins plus all the
+    helper methods and classes that Hancho scripts need.
+    """
+
+    def __init__(self) -> None:
+        import builtins as _builtins
+        Utils.merge(self, _builtins.__dict__)
+
+        self.___      = ___
+        self.hancho   = sys.modules[__name__]
+        self.Dict     = Dict
+        self.Task     = Task
+        self.Tool     = Tool
+        self.Dumper   = Dumper
+        self.Expander = Expander
+
+        self.getcwd   = os.getcwd
+        self.dprint   = dprint
+        self.dump     = Dumper.dprint
+        self.run_cmd  = Utils.run_cmd
+        self.weave    = Utils.weave
+        self.leaves   = Utils.leaves
+
+        # FIXME probably want tree versions of all of these?
+        self.join     = Path.join
+        self.split    = Path.split
+        self.swapext  = Path.swapext
+        self.topdir   = Path.topdir
+        self.relpath  = Path.relpath
+        self.stem     = Path.stem
+        self.basename = Path.basename
+
+        self.dirname  = Path.dirname
+        self.resolve  = lambda x : Realpath(x)
+        self.abspath  = lambda x : Goodpath(x)
+        self.realpath = lambda x : Realpath(x)
+        self.goodpath = lambda x : Goodpath(x)
+
+        self.load_script = Builtins.load_script
+        self.load_repo   = Builtins.load_repo
+        self.start_build = Builtins.start_build
+
+    @staticmethod
+    def _load(raw_file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
+        real_file = Realpath(Expander(env.script.__dict__).expand(raw_file))
+
+        # Check if the requested script + args is a duplicate.
+        dedupe_dict = Dict(*args, file = real_file, **kwargs)
+        dedupe_key = Dumper.any_to_key(dedupe_dict)
+        if dupe := env.project._dedupe.get(dedupe_key, None):
+            env.log.verbose(Log.LIME + f"Deduped {env.script.path}\n")
+            env.script = dupe
+            return dupe
+
+        # Script is not a dupe, add it to the project and exec it.
+
+        if is_repo:
+            env.repo = Repo(real_file)
+            env.repo.init()
+
+        env.script = Script(*args, file=real_file, **kwargs)
+        env.script.init()
+
+        env.project._dedupe[dedupe_key] = env.script
+
+        env.log.verbose(Log.ORANGE + f"┌─── Running script {env.script.path}\n")
+        env.script.exec()
+        return env.script
+
+    @staticmethod
+    def load_script(file : str, *args : Any, **kwargs : Any) -> Script:
+        token = ___
+        try:
+            token = env.fork()
+            Builtins._load(file, False, *args, **kwargs)
+            return env.script
+        finally:
+            env.reset(token)
+
+    @staticmethod
+    def load_repo(file : str, *args : Any, **kwargs : Any) -> Script:
+        token = ___
+        try:
+            token = env.fork()
+            Builtins._load(file, True, *args, **kwargs)
+            return env.script
+        finally:
+            env.reset(token)
+
+    @staticmethod
+    def start_build() -> int:
+        # Select the set of tasks to run.
+        if env.project.targets:
+            for target in env.project.targets:
+                # Enable all tasks whose name contains any of the targets
+                for repo in env.project._repos:
+                    for task in repo.yield_tasks():
+                        if task.name is not None and target in task.name:
+                            task.queue_task()
+        elif env.build.all_targets:
+            for repo in env.project._repos:
+                for task in repo.yield_tasks():
+                    task.queue_task()
+        else:
+            # Enable all tasks in the top repo
+            for task in env.project._repos[0].yield_tasks():
+                task.queue_task()
+
+        # Run the tasks.
+        result: int = env.runner.run_tasks()
+
+        # Update stat DBs.
+        if not env.build.dry_run:
+            for repo in env.project._repos:
+                for task in repo.yield_tasks():
+                    if task._complete:
+                        task.update_repo_stat_db()
+                repo.save_stat_db()
+
+        return result
+
+#builtins = Builtins()
 
 # endregion
 # ==================================================================================================
 # region Build
 
-class Build:
+class Build(Scope):
     """
     Configuration for the current build target.
     """
@@ -1745,9 +1820,120 @@ class Build:
 
 # endregion
 # ==================================================================================================
+# region Stats
+
+class Stats:
+    """
+    Build statistics and tracking vars for template expansion to catch infinite loops/recursion
+    """
+    def __init__(self) -> None:
+        self.stat_calls = 0
+        self.hash_calls = 0
+        self.hash_bytes = 0
+        self.hash_time : float = 0
+        self.expand_depth = 0
+        self.expand_evals = 0
+        self.tasks_created = 0
+        self.tasks_enabled = 0
+        self.tasks_started = 0
+        self.tasks_finished = 0
+        self.tasks_broken = 0
+        self.tasks_failed = 0
+        self.tasks_cancelled = 0
+        self.tasks_skipped = 0
+        self.build_reasons = Counter()
+
+    def __dump__(self, key : str, opts : Dumper.Opts) -> str:
+        return Dumper._dump_scope(key, self, opts)
+
+# endregion
+
+# ==================================================================================================
+# region Env
+
+class Env(Scope):
+    """
+    Hancho has a bunch of 'global' variables that need to stay consistent and accesible to tasks
+    regardless of what order those tasks run in. To ensure that, we bind the 'environment' to a
+    contextvar so that when Tasks run inside asyncio, they always see the environment they were
+    created with and _not_ environments from some other task/script/repo. Inside a script, the
+    current env is visible in globals().
+
+    This class also overrides __getattr__ to make accessing global environment objects easier -
+    instead of only "env.get().project", "env.project" also works.
+    """
+
+    def __init__(self) -> None:
+        env = Dict(
+            name    = "env",
+            log     = ___,
+            runner  = ___,
+            project = ___,
+            build   = ___,
+            repo    = ___,
+            script  = ___,
+            stats   = ___,
+            stdout  = sys.stdout,
+        )
+        super().__setattr__("_cv", contextvars.ContextVar("env", default = env))
+
+    def __getattr__(self, key : str) -> Any:
+        try:
+            return self._cv.get()[key]
+        except KeyError as err:
+            raise AttributeError(f"key '{key}' not in env") from err
+
+    def __setattr__(self, key : str, val : Any) -> None:
+        self._cv.get()[key] = val
+
+    def get(self) -> Dict:
+        return self._cv.get()
+
+    def set(self, env : Dict) -> contextvars.Token[Dict]:
+        return self._cv.set(env)
+
+    def reset(self, token : contextvars.Token[Dict]) -> None:
+        return self._cv.reset(token)
+
+    def fork(self) -> contextvars.Token:
+        """When we load a new script, it gets a fresh copy of its parent script's env via fork()."""
+        new_globals = self._cv.get().fork()
+        return self._cv.set(new_globals)
+
+env = Env()
+
+# endregion
+# ==================================================================================================
+# region Project
+
+class Project(Scope):
+    """
+    Top level of the project->repo->script->task tree.
+    """
+    def __init__(self, *args : dict[str, Any], file : str, **kwargs : Any) -> None:
+        self.name : str          = "project@" + Path.basename(file)
+        self.file : str          = file
+        self.path : Realpath     = "{realpath(file)}"  # type:ignore
+        self.root : Realpath     = "{dirname(resolve(project.file))}" #type:ignore
+        self.targets : list[str] = []
+
+        self._all_outputs : set[Goodpath] = set()
+        self._dedupe = {}
+        self._repos : list[Repo] = []
+
+        Utils.merge_all(self.__dict__, *args, **kwargs)
+
+    def init(self) -> None:
+        Expander.expand_all(self.__dict__)
+
+    def __dump__(self, key : str, opts : Dumper.Opts) -> str:
+        return Dumper._dump_scope(key, self, opts)
+
+# endregion
+# ==================================================================================================
 # region Repo
 
-class Repo:
+class Repo(Scope):
     """
     Represents a self-contained repo (git or otherwise) that is incorporated into the Project as
     part of the build.
@@ -1892,9 +2078,79 @@ class Repo:
 
 # endregion
 # ==================================================================================================
+# region Script
+
+class Script(Scope):
+    """
+    The Script class holds the self and local scopes we use when exec()ing the script.
+    Any extra args passed into hancho.load(*args, **kwargs) are attached to script.__dict__.
+
+    Script is not a types.ModuleType, but it still works fine as one. Making it a ModuleType is a
+    bit annoying to work with.
+    """
+
+    def __init__(self : Script, *args : dict[str, Any], file : str, **kwargs : Any) -> None:
+        self.name : str      = "script@" + Path.basename(file)
+        self.file : str      = file
+        self.path : Realpath = "{realpath(file)}" #type:ignore
+        self.root : Realpath = "{realpath(dirname(path))}" #type:ignore
+        self.dest : Goodpath = "{join(repo.dest, relpath(script.root, repo.root))}" #type:ignore
+
+        self._locals   = {}
+        self._tasks    = []
+
+        # FIXME we still need a test for load(script, test_these_script_args, and_also_these)
+        Utils.merge_all(self.__dict__, *args, **kwargs)
+
+    def init(self) -> None:
+        Expander.expand_all(self.__dict__)
+        env.repo._scripts.append(self)
+
+    def __dump__(self, key : str, opts : Dumper.Opts) -> str:
+        return Dumper._dump_scope(key, self, opts)
+
+    def __getattr__(self, key : str) -> Any:
+        """
+        Script.attribute name resolution goes self -> locals -> globals (env) -> builtins.
+        """
+        if key in self.__dict__:
+            return self.__dict__[key]
+        elif key in self._locals:
+            return self._locals[key]
+        elif key in env.get():
+            return env.get()[key]
+        elif key in env.builtins:
+            return env.builtins[key]
+        else:
+            raise AttributeError(key)
+
+    def exec(self) -> None:
+        """
+        Run the actual code inside the script, then merge the script's locals into the env.
+        """
+        with (
+            env.log.indenter(Log.VERBOSE, Log.ORANGE),
+            chdir(self.root),
+            open(str(self.path), encoding="utf-8") as file,
+        ):
+            code = compile(file.read(), str(self.path), "exec", dont_inherit=True)
+
+            # Python expects the globals dict to have a __builtins__, and if it's not there it will
+            # add the default one to the dict. To stop that, we add __builtins__ ourselves and then
+            # remove it when the script is done.
+            env.get().__builtins__ = env.builtins
+            exec(code, env.get(), self._locals)
+            del env.get().__builtins__
+
+            # This merge is _mandatory_, otherwise functions declared in a script cannot see their
+            # sibling functions because they do _not_ bind locals(), only globals().
+            Utils.merge(env.get(), self._locals)
+
+# endregion
+# ==================================================================================================
 # region Task
 
-class Task:
+class Task(Scope):
 
     class FAILED(Exception):    pass
     class CANCELLED(Exception): pass
@@ -2163,7 +2419,7 @@ class Task:
 
         # Then we expand all io fields and fix their paths.
         try:
-            ex.trace_start(ex.expand_object, "range", "expand io fields")
+            ex.trace_start(ex.scope, "range", "expand io fields")
             io_fields = [k for k in self.__dict__ if k.startswith("in_") or k.startswith("out_")]
 
             for field_name in io_fields:
@@ -2181,7 +2437,7 @@ class Task:
                 elif field_name.startswith("out_"):
                     self._out_files[field_name] = goodfiles
         finally:
-            ex.trace_end(ex.expand_object, "range", "expand io fields", None)
+            ex.trace_end(ex.scope, "range", "expand io fields", None)
 
         # IO fields all expanded, we can expand the rest of the task now.
 
@@ -2396,259 +2652,7 @@ class Task:
             env.log._log(level, color, line)
 
 # endregion
-# ==================================================================================================
-# region Script
 
-class Script:
-    """
-    The Script class holds the self and local scopes we use when exec()ing the script.
-    Any extra args passed into hancho.load(*args, **kwargs) are attached to script.__dict__.
-
-    Script is not a types.ModuleType, but it still works fine as one. Making it a ModuleType is a
-    bit annoying to work with.
-    """
-
-    def __init__(self : Script, *args : dict[str, Any], file : str, **kwargs : Any) -> None:
-        self.name : str      = "script@" + Path.basename(file)
-        self.file : str      = file
-        self.path : Realpath = "{realpath(file)}" #type:ignore
-        self.root : Realpath = "{realpath(dirname(path))}" #type:ignore
-        self.dest : Goodpath = "{join(repo.dest, relpath(script.root, repo.root))}" #type:ignore
-
-        self._locals   = {}
-        self._tasks    = []
-
-        # FIXME we still need a test for load(script, test_these_script_args, and_also_these)
-        Utils.merge_all(self.__dict__, *args, **kwargs)
-
-    def init(self) -> None:
-        Expander.expand_all(self.__dict__)
-        env.repo._scripts.append(self)
-
-    def __dump__(self, key : str, opts : Dumper.Opts) -> str:
-        return Dumper._dump_scope(key, self, opts)
-
-    def __getattr__(self, key : str) -> Any:
-        """
-        Script.attribute name resolution goes self -> locals -> globals (env) -> builtins.
-        """
-        if key in self.__dict__:
-            return self.__dict__[key]
-        elif key in self._locals:
-            return self._locals[key]
-        elif key in env.get():
-            return env.get()[key]
-        elif key in builtins:
-            return builtins[key]
-        else:
-            raise AttributeError(key)
-
-    def exec(self) -> None:
-        """
-        Run the actual code inside the script, then merge the script's locals into the env.
-        """
-        with (
-            env.log.indenter(Log.VERBOSE, Log.ORANGE),
-            chdir(self.root),
-            open(str(self.path), encoding="utf-8") as file,
-        ):
-            code = compile(file.read(), str(self.path), "exec", dont_inherit=True)
-
-            # Python expects the globals dict to have a __builtins__, and if it's not there it will
-            # add the default one to the dict. To stop that, we add __builtins__ ourselves and then
-            # remove it when the script is done.
-            env.get().__builtins__ = builtins
-            exec(code, env.get(), self._locals)
-            del env.get().__builtins__
-
-            # This merge is _mandatory_, otherwise functions declared in a script cannot see their
-            # sibling functions because they do _not_ bind locals(), only globals().
-            Utils.merge(env.get(), self._locals)
-
-# endregion
-# ==================================================================================================
-# region Builtins
-
-class Builtins(Dict):
-    """
-    Hancho manages its own set of builtins, which is just the default Python builtins plus all the
-    helper methods and classes that Hancho scripts need.
-    """
-
-    def __init__(self) -> None:
-        Utils.merge(self, _builtins.__dict__)
-
-        self.___      = ___
-        self.hancho   = sys.modules[__name__]
-        self.Dict     = Dict
-        self.Task     = Task
-        self.Tool     = Tool
-        self.Dumper   = Dumper
-        self.Expander = Expander
-
-        self.getcwd   = os.getcwd
-        self.dprint   = dprint
-        self.dump     = Dumper.dprint
-        self.run_cmd  = Utils.run_cmd
-        self.weave    = Utils.weave
-        self.leaves   = Utils.leaves
-
-        # FIXME probably want tree versions of all of these?
-        self.join     = Path.join
-        self.split    = Path.split
-        self.swapext  = Path.swapext
-        self.topdir   = Path.topdir
-        self.relpath  = Path.relpath
-        self.stem     = Path.stem
-        self.basename = Path.basename
-
-        self.dirname  = Path.dirname
-        self.resolve  = lambda x : Realpath(x)
-        self.abspath  = lambda x : Goodpath(x)
-        self.realpath = lambda x : Realpath(x)
-        self.goodpath = lambda x : Goodpath(x)
-
-        self.load_script = Builtins.load_script
-        self.load_repo   = Builtins.load_repo
-        self.start_build = Builtins.start_build
-
-    @staticmethod
-    def _load(raw_file : str, is_repo : bool, *args : Any, **kwargs : Any) -> Script:
-        real_file = Realpath(Expander(env.script.__dict__).expand(raw_file))
-
-        # Check if the requested script + args is a duplicate.
-        dedupe_dict = Dict(*args, file = real_file, **kwargs)
-        dedupe_key = Dumper.any_to_key(dedupe_dict)
-        if dupe := env.project._dedupe.get(dedupe_key, None):
-            env.log.verbose(Log.LIME + f"Deduped {env.script.path}\n")
-            env.script = dupe
-            return dupe
-
-        # Script is not a dupe, add it to the project and exec it.
-
-        if is_repo:
-            env.repo = Repo(real_file)
-            env.repo.init()
-
-        env.script = Script(*args, file=real_file, **kwargs)
-        env.script.init()
-
-        env.project._dedupe[dedupe_key] = env.script
-
-        env.log.verbose(Log.ORANGE + f"┌─── Running script {env.script.path}\n")
-        env.script.exec()
-        return env.script
-
-    @staticmethod
-    def load_script(file : str, *args : Any, **kwargs : Any) -> Script:
-        token = ___
-        try:
-            token = env.fork()
-            Builtins._load(file, False, *args, **kwargs)
-            return env.script
-        finally:
-            env.reset(token)
-
-    @staticmethod
-    def load_repo(file : str, *args : Any, **kwargs : Any) -> Script:
-        token = ___
-        try:
-            token = env.fork()
-            Builtins._load(file, True, *args, **kwargs)
-            return env.script
-        finally:
-            env.reset(token)
-
-    @staticmethod
-    def start_build() -> int:
-        # Select the set of tasks to run.
-        if env.project.targets:
-            for target in env.project.targets:
-                # Enable all tasks whose name contains any of the targets
-                for repo in env.project._repos:
-                    for task in repo.yield_tasks():
-                        if task.name is not None and target in task.name:
-                            task.queue_task()
-        elif env.build.all_targets:
-            for repo in env.project._repos:
-                for task in repo.yield_tasks():
-                    task.queue_task()
-        else:
-            # Enable all tasks in the top repo
-            for task in env.project._repos[0].yield_tasks():
-                task.queue_task()
-
-        # Run the tasks.
-        result: int = env.runner.run_tasks()
-
-        # Update stat DBs.
-        if not env.build.dry_run:
-            for repo in env.project._repos:
-                for task in repo.yield_tasks():
-                    if task._complete:
-                        task.update_repo_stat_db()
-                repo.save_stat_db()
-
-        return result
-
-builtins = Builtins()
-
-# endregion
-# ==================================================================================================
-# region Env
-
-class Env:
-    """
-    Hancho has a bunch of 'global' variables that need to stay consistent and accesible to tasks
-    regardless of what order those tasks run in. To ensure that, we bind the 'environment' to a
-    contextvar so that when Tasks run inside asyncio, they always see the environment they were
-    created with and _not_ environments from some other task/script/repo. Inside a script, the
-    current env is visible in globals().
-
-    This class also overrides __getattr__ to make accessing global environment objects easier -
-    instead of only "env.get().project", "env.project" also works.
-    """
-
-    def __init__(self) -> None:
-        env = Dict(
-            name    = "env",
-            log     = ___,
-            runner  = ___,
-            project = ___,
-            build   = ___,
-            repo    = ___,
-            script  = ___,
-            stats   = ___,
-            stdout  = sys.stdout,
-        )
-        super().__setattr__("_cv", contextvars.ContextVar("env", default = env))
-
-    def __getattr__(self, key : str) -> Any:
-        try:
-            return self._cv.get()[key]
-        except KeyError as err:
-            raise AttributeError(f"key '{key}' not in env") from err
-
-    def __setattr__(self, key : str, val : Any) -> None:
-        self._cv.get()[key] = val
-
-    def get(self) -> Dict:
-        return self._cv.get()
-
-    def set(self, env : Dict) -> contextvars.Token[Dict]:
-        return self._cv.set(env)
-
-    def reset(self, token : contextvars.Token[Dict]) -> None:
-        return self._cv.reset(token)
-
-    def fork(self) -> contextvars.Token:
-        """When we load a new script, it gets a fresh copy of its parent script's env via fork()."""
-        new_globals = self._cv.get().fork()
-        return self._cv.set(new_globals)
-
-env = Env()
-
-# endregion
 # ==================================================================================================
 # region main
 
@@ -2666,10 +2670,11 @@ def init(argv : list[str], stdout : TextIO) -> None:
     log.debug  (Log.GRAY3 + "Debug mode on\n")
     log.trace  (Log.GRAY3 + "Trace mode on\n")
 
-    env.log     = log
-    env.stats   = Stats()
-    env.stdout  = stdout
-    env.project = Project(flags.project, file = file)
+    env.log      = log
+    env.builtins = Builtins()
+    env.stats    = Stats()
+    env.stdout   = stdout
+    env.project  = Project(flags.project, file = file)
     env.project.init()
 
     # FIXME build and repo are tangled and require two-phase construction, can we get rid of that?

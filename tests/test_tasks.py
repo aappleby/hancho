@@ -541,7 +541,7 @@ class TestTasks(unittest.TestCase):
 
         ex = hancho.Expander(t.__dict__)
         barp = ex.barp
-        barp = barp.expand_object
+        barp = barp.scope
         self.assertIsInstance(barp, hancho.Dict)
         self.assertEqual(barp['a'], 'a')
         self.assertEqual(barp['b'], 'b')
