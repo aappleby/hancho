@@ -39,8 +39,9 @@ class TestApp(unittest.TestCase):
         self.clear_stdout()
 
     def clear_stdout(self) -> None:
-        self.stdout.truncate(0)
-        self.stdout.seek(0)
+        if isinstance(self.stdout, io.StringIO):
+            self.stdout.truncate(0)
+            self.stdout.seek(0)
 
     def tearDown(self) -> None:
         pass

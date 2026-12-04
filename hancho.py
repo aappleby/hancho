@@ -102,10 +102,10 @@ default_folds = ["_dedupe", "_repos", "_scripts", "_tasks", "builtins", asyncio.
 class Scope:
     pass
 
-class Sentinel: # pragma: no cover
+class Blank: # pragma: no cover
     """
-    We need a sentinel value that means "not present" which is not None, as we need None to be a
-    valid value in some cases.
+    We need a value that means "not present" which is not None, as we need None to be a valid value
+    in some cases.
     This isn't a very good implementation of that, but it works for now.
     """
 
@@ -116,18 +116,18 @@ class Sentinel: # pragma: no cover
         raise TypeError()
 
     def __bool__(self) -> bool:
-        raise TypeError("Can't convert sentinels to bools")
+        raise TypeError("Can't convert blanks to bools")
 
-    def __copy__(self) -> Sentinel:
-        raise TypeError("Can't copy sentinels")
+    def __copy__(self) -> Blank:
+        raise TypeError("Can't copy blanks")
 
-    def __deepcopy__(self, _: dict[int, Any]) -> Sentinel:
-        raise TypeError("Can't copy sentinels")
+    def __deepcopy__(self, _: dict[int, Any]) -> Blank:
+        raise TypeError("Can't copy blanks")
 
     def __reduce__(self) -> str:
-        raise TypeError("Can't pickle sentinels")
+        raise TypeError("Can't pickle blanks")
 
-___ : Any = Sentinel("MISSING")
+___ : Any = Blank("MISSING")
 
 # Special characters for drawing trees and nested scopes
 
@@ -282,8 +282,11 @@ class Utils:
 
         result : str = ""
 
-        if hasattr(obj, "__dict__") and '__name__' in obj.__dict__:
+        if isinstance(obj, dict) and '__name__' in obj:
             result += obj['__name__']
+            return result
+        elif hasattr(obj, "__dict__") and '__name__' in obj.__dict__:
+            result += obj.__dict__['__name__']
             return result
         else:
             result += type(obj).__name__
@@ -338,63 +341,53 @@ class Utils:
     #     - Otherwise rightmost non-None wins.
 
     @staticmethod
-    def merge(
-        lhs : Any,
-        rhs : Any,
-        *,
-        merge_mappings: bool = True,
-        merge_sequences: bool = True,
-        keep_lhs: bool = True,
-        keep_rhs: bool = True,
-    ) -> Any:
-        if not Utils.is_dict(lhs):
-            lhs = lhs.__dict__
-        if not Utils.is_dict(rhs):
-            rhs = rhs.__dict__
+    def _merge_vals(lval : Any, rval : Any, *, fill : bool) -> Any:
+        if Utils.is_dict(lval) and Utils.is_dict(rval):
+            if fill:
+                return Utils.fill(lval, rval)
+            else:
+                return Utils.merge(lval, rval)
 
-        lkeys = lhs.keys()
-        rkeys = rhs.keys()
+        if Utils.is_list(lval) and Utils.is_list(rval):
+            result = [*lval, *rval]
+            return result
 
-        # Prune lhs keys if needed
-        for key in (k for k in lkeys if k not in rkeys and not keep_lhs):
-            del lhs[key]
+        # fmt: off
+        if   rval is ___:  return lval
+        elif lval is ___:  return rval
+        elif rval is None: return lval
+        elif lval is None: return rval
+        elif fill:         return lval
+        else:              return rval
+        # fmt : on
 
-        # Merge all lhs+rhs pairs
-        for key in (k for k in lkeys if k in rkeys):
+    @staticmethod
+    def fill(form: dict, *args : dict[str, Any], **kwargs : Any) -> dict:
+        """Fill in the blanks in lhs using values from rhs, recursively."""
+        result = type(form)(form)
+        for rhs in (*args, kwargs):
+            for key, lval in result.items():
+                rval = rhs.get(key, ___)
+                result[key] = Utils._merge_vals(lval, rval, fill = True)
+        return result
 
-            lhs2:Any = lhs.get(key)
-            rhs2:Any = rhs.get(key)
-
-            if lhs2 is rhs2:
-                pass
-            elif Utils.is_dict(lhs2) and Utils.is_dict(rhs2) and merge_mappings:
-                Utils.merge(lhs2, rhs2)
-            elif Utils.is_list(lhs2) and Utils.is_list(rhs2) and merge_sequences:
-                lhs[key] = [*lhs2, *rhs2]
-            elif rhs2 is not None:
-                lhs[key] = rhs2
-
-        # Save rhs keys if needed
-        for key in (k for k in rkeys if k not in lkeys and keep_rhs):
-            lhs[key] = rhs[key]
-
+    @staticmethod
+    def update(lhs : dict, *args : dict[str, Any], **kwargs : Any) -> dict:
+        """Same as dict.update(), except mergier."""
+        for rhs in (*args, kwargs):
+            for key, rval in rhs.items():
+                lval = lhs.get(key, ___)
+                lhs[key] = Utils._merge_vals(lval, rval, fill = False)
         return lhs
 
     @staticmethod
-    def merge_all(lhs : Any, *args : Any, **kwargs : Any) -> None:
-        for rhs in (*args, kwargs):
-            Utils.merge(lhs, rhs)
-
-    # Fill-in-the-blank (or override what's there): Merges lhs and args into a new Dict, keeping
-    # only keys that were already in lhs. For example, if you have a Dict that contains
-    # "out_bin" and you merge it with "compile_cpp", Hancho will complain that "out_bin" is missing
-    # - it sees both "out_obj" and "out_bin" and assumes the task produces both. If you do
-    # compile_cpp.fill(...), "out_bin" does not get added to compile_cpp.
-
-    @staticmethod
-    def fill_all(lhs : Any, *args : Any, **kwargs : Any) -> None:
-        for rhs in (*args, kwargs):
-            Utils.merge(lhs, rhs, keep_rhs = False)
+    def merge(*args : dict[str, Any], **kwargs : Any) -> dict:
+        """Merges all args into one dict and returns it."""
+        vals = [*args, kwargs]
+        result = type(vals[0])(vals[0])
+        if len(vals) > 1:
+            Utils.update(result, *vals[1:])
+        return result
 
 # endregion
 # ==================================================================================================
@@ -407,7 +400,10 @@ class Dict(dict):
     """
 
     def __init__(self, *args : Any, **kwargs : Any) -> None:
-        self.merge(*args, **kwargs)
+        all_args = [*args, kwargs]
+        super().__init__(all_args[0])
+        if len(all_args) > 1:
+            Utils.update(self, *all_args[1:], **kwargs)
 
     def __setattr__(self, key : str, val : Any) -> None:
         self[key] = val
@@ -421,21 +417,17 @@ class Dict(dict):
     def __delattr__(self, key : str) -> Any:
         del self[key]
 
-    def merge(self, *args : dict[str, Any], **kwargs : Any) -> None:
-        for k in [*args, kwargs]:
-            Utils.merge(self, k)
-
     def expand(self, template : str) -> Any:
         return Expander(self).expand(template)
 
+    def update(self, *args : Any, **kwargs : Any) -> Dict: # type: ignore
+        return Utils.update(self, *args, **kwargs) # type: ignore
+
     def fill(self, *args : dict[str, Any], **kwargs : Any) -> Dict:
-        result = self.fork()
-        for rhs in (*args, kwargs):
-            Utils.merge(result, rhs, keep_rhs = False)
-        return result
+        return Utils.fill(self, *args, kwargs) # type: ignore
 
     def fork(self, *args : dict[str, Any], **kwargs : Any) -> Dict:
-        return type(self)(self, *args, **kwargs)
+        return Utils.merge(self, *args, **kwargs) # type: ignore
 
 class Tool(Dict):
     """A Tool is just a callable alias for Dict to make build scripts more readable."""
@@ -490,7 +482,7 @@ class Log:
         self.timestamp : bool   = True
         self.width     : int    = shutil.get_terminal_size().columns
 
-        Utils.merge_all(self, *args, **kwargs)
+        Utils.update(self.__dict__, *args, kwargs)
 
         self._level_int     : int        = getattr(Log, self.level.upper())
         self._time_origin   : float      = time.perf_counter()
@@ -880,10 +872,11 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         # "local" scope
         if env.script is not ___:
-            locals = env.script._locals
-            self.trace_up(locals, "get", key)
-            if key in locals:
-                return locals[key]
+            self.trace_up(env.script, "get", key)
+            try:
+                return env.script[key]
+            except KeyError:
+                pass
 
         # "global" scope
         self.trace_up(env.get(), "get", key)
@@ -891,9 +884,9 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             return env.get()[key]
 
         # "builtins" scope
-        self.trace_up(env.builtins, "get", key)
-        if key in env.builtins:
-            return env.builtins[key]
+        self.trace_up(env.builtins.__dict__, "get", key)
+        if key in env.builtins.__dict__:
+            return env.builtins.__dict__[key]
 
         raise KeyError(key)
 
@@ -1146,7 +1139,7 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             result = result.scope
 
         if action == "range":
-            env.log.trace(f"{Log.WHITE}{RANGE_START}{scope_color}{scope_tag}{Log.RESET} end {arg}\n")
+            env.log.trace(f"{Log.WHITE}{RANGE_END}{scope_color}{scope_tag}{Log.RESET} end {arg}\n")
         else:
             result_color = Utils.obj_to_ansi_color(result)
             #result_type  = type(result)
@@ -1689,7 +1682,7 @@ def parse_flags(*argv : str) -> Flags:
 # ==================================================================================================
 # region Builtins
 
-class Builtins(Dict):
+class Builtins(Scope):
     """
     Hancho manages its own set of builtins, which is just the default Python builtins plus all the
     helper methods and classes that Hancho scripts need.
@@ -1697,7 +1690,7 @@ class Builtins(Dict):
 
     def __init__(self) -> None:
         import builtins as _builtins
-        Utils.merge(self, _builtins.__dict__)
+        self.__dict__.update(_builtins.__dict__)
 
         self.___      = ___
         self.hancho   = sys.modules[__name__]
@@ -1839,7 +1832,7 @@ class Build(Scope):
         self.max_jobs : int     = os.cpu_count() or 1
         self.max_errors : int   = 0
 
-        Utils.merge_all(self.__dict__, *args, **kwargs)
+        Utils.update(self.__dict__, *args, kwargs)
 
     def init(self) -> None:
         Expander.expand_all(self)
@@ -1953,7 +1946,7 @@ class Project(Scope):
         self._dedupe = {}
         self._repos : list[Repo] = []
 
-        Utils.merge_all(self.__dict__, *args, **kwargs)
+        Utils.update(self.__dict__, *args, kwargs)
 
     def init(self) -> None:
         Expander.expand_all(self)
@@ -1979,7 +1972,7 @@ class Repo(Scope):
 
         self.stat_db_path : Goodpath = "{goodpath(join(dest, 'hancho.json'))}" #type:ignore
         self.comp_db_path : Goodpath = "{goodpath(join(dest, 'compile_commands.json'))}" #type:ignore
-        Utils.merge_all(self.__dict__, *args, **kwargs)
+        Utils.update(self.__dict__, *args, kwargs)
 
         self._scripts : list[Script] = []
         self._stat_db : dict[str, dict] = {}
@@ -2062,7 +2055,7 @@ class Repo(Scope):
         return digest
 
     # FIXME move to Utils
-    def get_stat(self, file : Realpath) -> dict:
+    def stat_file(self, file : Realpath) -> dict:
         env.stats.stat_calls += 1
 
         _hash = self.hash_file(file)
@@ -2077,11 +2070,12 @@ class Repo(Scope):
         return stat
 
     def update_stat(self, file : Realpath, command : command_type) -> None:
-        new_stat = self.get_stat(file)
+        new_stat = self.stat_file(file)
         if command is not None:
             new_stat['command'] = Dumper.depointer(str(command))
         if file in self._stat_db:
-            Utils.merge(self._stat_db[file], new_stat)
+            lhs = self._stat_db[file]
+            Utils.update(lhs, new_stat)
         else:
             self._stat_db[file] = new_stat
 
@@ -2090,7 +2084,7 @@ class Repo(Scope):
             return f"Stat missing for {file}"
 
         old_stat = self._stat_db[file]
-        new_stat = self.get_stat(file)
+        new_stat = self.stat_file(file)
 
         if old_stat["st_mtime_ns"] != new_stat["st_mtime_ns"]:
             return f"Mtime mismatch for {file}"
@@ -2135,7 +2129,7 @@ class Script(Scope):
         self._tasks    = []
 
         # FIXME we still need a test for load(script, test_these_script_args, and_also_these)
-        Utils.merge_all(self.__dict__, *args, **kwargs)
+        Utils.update(self.__dict__, *args, kwargs)
 
     def init(self) -> None:
         Expander.expand_all(self)
@@ -2152,12 +2146,20 @@ class Script(Scope):
             return self.__dict__[key]
         elif key in self._locals:
             return self._locals[key]
-        elif key in env.get():
-            return env.get()[key]
-        elif key in env.builtins:
-            return env.builtins[key]
         else:
             raise AttributeError(key)
+
+    def __getitem__(self, key : str) -> Any:
+        """
+        Script.attribute name resolution goes self -> locals -> globals (env) -> builtins.
+        """
+        if key in self.__dict__:
+            return self.__dict__[key]
+        elif key in self._locals:
+            return self._locals[key]
+        else:
+            raise KeyError(key)
+
 
     def exec(self) -> None:
         """
@@ -2172,13 +2174,20 @@ class Script(Scope):
             # Python expects the globals dict to have a __builtins__, and if it's not there it will
             # add the default one to the dict. To stop that, we add __builtins__ ourselves and then
             # remove it when the script is done.
-            env.get().__builtins__ = env.builtins
-            exec(code, env.get(), self._locals)
-            del env.get().__builtins__
+            env_dict = env.get()
+            #assert '__builtins__' not in env_dict
+            env_dict.__builtins__ = env.builtins.__dict__
+            try:
+                exec(code, env_dict, self._locals)
+            except Exception as _:
+                traceback.print_exc()
+            finally:
+                del env_dict.__builtins__
 
-            # This merge is _mandatory_, otherwise functions declared in a script cannot see their
-            # sibling functions because they do _not_ bind locals(), only globals().
-            Utils.merge(env.get(), self._locals)
+            # This is _mandatory_, otherwise functions declared in a script cannot see their
+            # sibling functions because they do _not_ bind locals(), only globals() - which is a
+            # reference to env.get()
+            env_dict.update(self._locals)
 
 # endregion
 # ==================================================================================================
@@ -2204,8 +2213,7 @@ class Task(Scope):
         self.force: bool            = "{build.force}"    # type:ignore
         self.strict: bool           = "{build.strict}"   # type:ignore
 
-        for m in [*args, kwargs]:
-            Utils.merge(self.__dict__, m)
+        Utils.update(self.__dict__, *args, kwargs)
 
         # Expand all input fields. These _must_ be expandable into filenames or tasks right now, as
         # we need to queue up input tasks before this task starts.
@@ -2703,10 +2711,13 @@ def init(argv : list[str], stdout : TextIO) -> None:
     log.debug  (Log.GRAY3 + "Debug mode on\n")
     log.trace  (Log.GRAY3 + "Trace mode on\n")
 
+    # FIXME the env.script = ___ is slightly weird, do we need to change initialization order?
+
     env.log      = log
     env.builtins = Builtins()
     env.stats    = Stats()
     env.stdout   = stdout
+    env.script   = ___
     env.project  = Project(flags.project, file = file)
     env.project.init()
 
@@ -2722,7 +2733,7 @@ def init(argv : list[str], stdout : TextIO) -> None:
     env.script = Script(file = file)
     env.script.init()
 
-    Utils.merge(env.get(), flags.extra)
+    env.get().update(flags.extra)
 
 def main() -> int:
     # ------------------------------------

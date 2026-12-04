@@ -8,10 +8,10 @@ build
 │   │   │       └── hello-world.o
 │   │   ├── stage2
 │   │   │   └── main
-│   │   │       ├── hello-greet2.a
+│   │   │       ├── hello-greet.a
 │   │   │       ├── hello-greet.d
 │   │   │       ├── hello-greet.o
-│   │   │       ├── hello-world.a
+│   │   │       ├── hello-world
 │   │   │       ├── hello-world.d
 │   │   │       └── hello-world.o
 │   │   └── stage3
@@ -20,7 +20,7 @@ build
 │   │       │   ├── hello-time.d
 │   │       │   └── hello-time.o
 │   │       └── main
-│   │           ├── hello-greet
+│   │           ├── hello-greet.a
 │   │           ├── hello-greet.d
 │   │           ├── hello-greet.o
 │   │           ├── hello-world
@@ -44,6 +44,7 @@ build
 │   └── subrepos
 │       ├── main
 │       └── main.o
+├── file_tree.txt
 └── hancho.json
 
-15 directories, 32 files
+15 directories, 33 files

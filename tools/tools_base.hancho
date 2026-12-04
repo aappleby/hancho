@@ -31,7 +31,7 @@ check_cpp = Tool(
     defines   = None,
     includes  = None,
     cpp_flags = None,
-    in_src    = None,
+    in_src    = ___,
     out_ok    = "{in_src}.ok",
 )
 
@@ -61,7 +61,7 @@ if os.name == "posix":
         defines    = None,
         includes   = None,
         cpp_flags  = None,
-        in_src     = None,
+        in_src     = ___,
         in_depfile = "{swapext(out_obj, '.d')}", # Note - this swaps out_obj and not in_src in case the user redirects out_obj
         out_obj    = "{swapext(in_src, '.o')}",
     )
@@ -69,8 +69,8 @@ if os.name == "posix":
     link_cpp_lib = Tool(
         desc    = "Bundling {basename(out_lib)}",
         command = "ar rcs {out_lib} {in_objs}",
-        in_objs = None,
-        out_lib = None,
+        in_objs = ___,
+        out_lib = ___,
     )
 
     link_cpp_bin = Tool(
@@ -86,17 +86,17 @@ if os.name == "posix":
             "-Wl,--end-group",
         ],
         link_flags = None,
-        in_objs    = None,
+        in_objs    = ___,
         in_libs    = None,
         sys_libs   = None,
-        out_bin    = None,
+        out_bin    = ___,
     )
 #elif os.name == "nt":
 #    compile_cpp = Tool(
 #        desc="Compiling {basename(in_src)} -> {basename(out_obj)} ({build_tag})",
 #        command="cl.exe /nologo /c {in_src} /sourceDependencies {in_depfile} /Fo:{out_obj}",
 #        depformat = "msvc",
-#        in_src  = None,
+#        in_src  = ___,
 #        in_depfile = "{swapext(out_obj, '.d')}",
 #        out_obj = "{swapext(in_src, '.o')}",
 #    )
@@ -104,9 +104,9 @@ if os.name == "posix":
 #    link_cpp_lib = Tool(
 #        desc      = "Link {basename(in_objs)} -> {basename(out_bin)}",
 #        command   = "link.exe {libs} {in_objs} {out_lib}",
-#        libs      = None,
-#        in_objs   = None,
-#        out_lib   = None,
+#        libs      = ___,
+#        in_objs   = ___,
+#        out_lib   = ___,
 #    )
 #
 #    link_cpp_bin = Tool(
@@ -131,12 +131,18 @@ def cpp_lib(*, in_srcs=None, in_objs=None, **kwargs):
 
 def cpp_bin(*, in_srcs=None, in_objs=None, in_libs=None, **kwargs):
 
-    new_objs = [
-        compile_cpp.fill(kwargs)(in_src=file)
-        for file in leaves(in_srcs)
-    ]
+    new_objs = []
+    for file in leaves(in_srcs):
+        task = compile_cpp.fill(kwargs)(in_src=file)
+        new_objs.append(task)
 
-    return link_cpp_bin.fill(kwargs)(in_objs = [new_objs, in_objs, in_libs])
+#    new_objs = [
+#        compile_cpp.fill(kwargs)(in_src=file)
+#        for file in leaves(in_srcs)
+#    ]
+
+    link_task = link_cpp_bin.fill(kwargs)(in_objs = [new_objs, in_objs, in_libs])
+    return link_task
 
 
 ####################################################################################################
@@ -148,7 +154,7 @@ def make(*, in_makefile, **kwargs):
         command     = "make -C {make_dir} -f {make_file} {flags}",  #  > /dev/null
         make_dir    = "{dirname(in_makefile)}",
         make_file   = "{basename(in_makefile)}",
-        in_makefile = None,
+        in_makefile = ___,
     )
     return cmd(in_makefile=in_makefile, **kwargs)
 
@@ -158,7 +164,7 @@ def make(*, in_makefile, **kwargs):
 run_test = Tool(
     desc     = "Running test {basename(in_test)}",
     command  = "{in_test} {args} && touch {out_pass}",
-    in_test  = None,
+    in_test  = ___,
     args     = None,
     out_pass = "{in_test}.pass",
     task_cwd = None,

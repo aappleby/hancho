@@ -3,7 +3,7 @@
 hello_greet = repo.tools.cc_library(
     in_srcs = ["hello-greet.cc"],
     in_hdrs = ["hello-greet.h"],
-    out_lib = "hello-greet",
+    out_lib = "hello-greet.a",
 )
 
 hello_world = repo.tools.cc_binary(

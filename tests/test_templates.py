@@ -59,7 +59,7 @@ class TestTemplates(unittest.TestCase):
         self.assertEqual(result1, 1)
         self.assertEqual(result2, "{bar}")
 
-    def test_missing_sentinel(self) -> None:
+    def test_expand_blank(self) -> None:
         """The ___ missing-value placeholder should cause expansion to fail."""
         d = hancho.Dict(a = 1, b = hancho.___)
         self.assertEqual(
