@@ -120,30 +120,22 @@ if os.name == "posix":
 # ----------------------------------------
 
 def cpp_lib(*, in_srcs=None, in_objs=None, **kwargs):
-    new_objs = [
-        compile_cpp.fill(kwargs)(in_src=f)
-        for f in leaves(in_srcs)
-    ]
+    compile = compile_cpp.fill(kwargs)
+    link    = link_cpp_lib.fill(kwargs)
 
-    return link_cpp_lib.fill(kwargs)(in_objs = [new_objs, in_objs])
+    objs = [compile(in_src=f) for f in leaves(in_srcs)]
+    lib  = link(in_objs = [objs, in_objs])
+    return lib
 
 # ----------------------------------------
 
 def cpp_bin(*, in_srcs=None, in_objs=None, in_libs=None, **kwargs):
+    compile = compile_cpp.fill(kwargs)
+    link    = link_cpp_bin.fill(kwargs)
 
-    new_objs = []
-    for file in leaves(in_srcs):
-        task = compile_cpp.fill(kwargs)(in_src=file)
-        new_objs.append(task)
-
-#    new_objs = [
-#        compile_cpp.fill(kwargs)(in_src=file)
-#        for file in leaves(in_srcs)
-#    ]
-
-    link_task = link_cpp_bin.fill(kwargs)(in_objs = [new_objs, in_objs, in_libs])
-    return link_task
-
+    objs = [compile(in_src=file) for file in leaves(in_srcs)]
+    bin  = link(in_objs = [objs, in_objs, in_libs])
+    return bin
 
 ####################################################################################################
 # Makefiles
@@ -171,15 +163,10 @@ run_test = Tool(
 )
 
 def cpp_test(*, in_srcs=None, in_objs=None, **kwargs):
+    compile = compile_cpp.fill(kwargs)
+    link    = link_cpp_bin.fill(kwargs)
 
-    new_objs = [
-        compile_cpp.fill(kwargs)(in_src=src)
-        for src in leaves(in_srcs)
-    ]
-
-    test_bin = link_cpp_bin.fill(kwargs)(
-        in_objs=[new_objs, in_objs],
-        test_dir = "{script3.root}",
-    )
+    objs = [compile(in_src=src) for src in leaves(in_srcs)]
+    bin = link(in_objs=[objs, in_objs], test_dir = "{script3.root}")
 
     return run_test.fill(kwargs)(in_test=test_bin)

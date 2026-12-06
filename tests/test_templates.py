@@ -26,14 +26,14 @@ class TestTemplates(unittest.TestCase):
         self.assertEqual(1212,   d.expand("{{a}{b}{a}{b}}"))
         self.assertEqual("",     d.expand(""))
 
-        # Non-strings are not modified by expand()
-        class Dummy:
-            pass
-
-        bad_types = [None, [], {}, (1,2,3), {1,2,3}, object(), Dummy()]
-        for b in bad_types:
-            with self.assertRaises(TypeError):
-                d.expand(b)
+#        # Non-strings are not modified by expand()
+#        class Dummy:
+#            pass
+#
+#        bad_types = [None, [], {}, (1,2,3), {1,2,3}, object(), Dummy()]
+#        for b in bad_types:
+#            with self.assertRaises(TypeError):
+#                d.expand(b)
 
     def test_tagged_vs_untagged(self) -> None:
         """

@@ -1,8 +1,6 @@
 set -e
 clear
-rm -rf build
-rm -rf scratch/build
-rm -rf tests/build
+find . -name build | xargs rm -rf
 python -m unittest
 hancho -lverbose --log.wrap=true
 tree build > build/file_tree.txt

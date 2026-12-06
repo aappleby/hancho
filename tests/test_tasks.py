@@ -7,6 +7,8 @@ import shutil
 import sys
 import time
 import unittest
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
@@ -22,6 +24,19 @@ import hancho
 
 def mtime_ns(filename : str) -> int:
     return os.stat(filename).st_mtime_ns
+
+@contextmanager
+def modify_file(filename : str) -> Generator[None]:
+    with open(filename) as file:
+        old_contents = file.read()
+    with open(filename, "w") as file:
+        new_contents = old_contents
+        new_contents += "// This line has been appended to test file change detection\n"
+        new_contents += f"// {random.getrandbits(32)}\n"
+        file.write(new_contents)
+    yield
+    with open(filename, "w") as file:
+        file.write(old_contents)
 
 def force_touch(filename : str) -> None:
     if not Path(filename).exists():
@@ -309,8 +324,8 @@ class TestTasks(unittest.TestCase):
         mtime2 = run()
         self.assertEqual(mtime1, mtime2)
 
-        force_touch("src/test.cpp")
-        mtime3 = run()
+        with modify_file("src/test.cpp"):
+            mtime3 = run()
 
         self.assertLess(mtime2, mtime3)
 
@@ -335,11 +350,12 @@ class TestTasks(unittest.TestCase):
             self.run_tasks(0)
             return mtime_ns("build/result.txt")
 
-        force_touch(dummy)
         mtime1 = run()
         mtime2 = run()
-        force_touch(dummy)
-        mtime3 = run()
+
+        with modify_file(dummy):
+            mtime3 = run()
+
         self.assertEqual(mtime1, mtime2)
         self.assertLess(mtime2, mtime3)
 
@@ -477,8 +493,9 @@ class TestTasks(unittest.TestCase):
 
         mtime1 = run()
         mtime2 = run()
-        force_touch("src/test.hpp")
-        mtime3 = run()
+
+        with modify_file("src/test.hpp"):
+            mtime3 = run()
 
         self.assertEqual(mtime1, mtime2)
         self.assertLess(mtime2, mtime3)
@@ -552,7 +569,7 @@ class TestTasks(unittest.TestCase):
 
     def test_sync_command(self) -> None:
         def sync_command(task : hancho.Task) -> None:
-            force_touch(task.out_obj)
+            force_touch(task.out_obj) # type: ignore
 
         hancho.Task(
             name="result.txt",
@@ -580,7 +597,7 @@ class TestTasks(unittest.TestCase):
     def test_sync_callback(self) -> None:
         def sync_callback(task : hancho.Task) -> None:
             time.sleep(0.1)
-            force_touch(task.out_file)
+            force_touch(task.out_file) # type: ignore
 
         hancho.Task(command=sync_callback, out_file="test_sync_callback.txt")
         self.assertFalse(Path("build/test_sync_callback.txt").exists())
@@ -600,7 +617,7 @@ class TestTasks(unittest.TestCase):
     def test_async_callback(self) -> None:
         async def async_callback(task : hancho.Task) -> None:
             await asyncio.sleep(0.1)
-            force_touch(task.out_file)
+            force_touch(task.out_file) # type: ignore
 
         hancho.Task(command=async_callback, out_file="test_async_callback.txt")
         self.assertFalse(Path("build/test_async_callback.txt").exists())
@@ -667,7 +684,7 @@ class TestTasks(unittest.TestCase):
         # Tasks using callbacks can create new tasks when they run.
 
         def callback2(task : hancho.Task) -> None:
-            force_touch(task.out_obj)
+            force_touch(task.out_obj) # type: ignore
 
         def callback1(_ : hancho.Task) -> None:
             hancho.Task(command = callback2, in_src=[], out_obj="dummy.txt")

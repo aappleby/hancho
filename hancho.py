@@ -178,7 +178,7 @@ class Utils:
             if v is not None:
                 if result:
                     result += " "
-                result += str(v) if v is not None else ""
+                result += str(v)
         return result
 
     @staticmethod
@@ -195,7 +195,7 @@ class Utils:
         branches = [*args, kwargs]
         for branch in branches:
             if branch is None:
-                return
+                continue
             elif Utils.is_list(branch):
                 for b in branch:
                     yield from Utils.leaves(b)
@@ -208,7 +208,7 @@ class Utils:
     @staticmethod
     def weave(*args : tree[str]) -> list[str]:
         """
-        Given multipe containers of strings such as ["good", "bad"] and ["foo", "bar"], weave
+        Given multiple containers of strings such as ["good", "bad"] and ["foo", "bar"], weave
         returns the 'product' of those containers -> ["goodfoo", "goodbar", "badfoo", "badbar"]
         """
         return [
@@ -254,9 +254,6 @@ class Utils:
         hue : float = (0.3 + Utils.color_cursor * phi) % 1
         Utils.color_cursor += 1
 
-        r : float
-        g : float
-        b : float
         r, g, b = colorsys.hsv_to_rgb(hue, 0.6, 0.8)
         r, g, b = (int(r * 255), int(g * 255), int(b * 255))
         result : str = Utils.hex_to_ansi((r << 16) | (g << 8) | b)
@@ -277,10 +274,7 @@ class Utils:
 
     @staticmethod
     def instance_tag(obj : Any) -> str:
-        #if isinstance(obj, Expander):
-        #    obj = obj.scope
-
-        result : str = ""
+        result = ""
 
         if isinstance(obj, dict) and '__name__' in obj:
             result += obj['__name__']
@@ -296,6 +290,7 @@ class Utils:
 
     @staticmethod
     def tree_map[X, Y, **P](func: abc.Callable[Concatenate[X, P], Y]) -> abc.Callable[Concatenate[branch[X], P], branch[Y]]:
+        """Turns a function that acts on type X into one that acts on trees of type X."""
         @functools.wraps(func)
         def wrapper(arg: branch[X], *args: P.args, **kwargs: P.kwargs) -> branch[Y]:
             if Utils.is_list(arg):
@@ -306,22 +301,6 @@ class Utils:
                 return func(cast(X, arg), *args, **kwargs)
 
         return wrapper
-
-    @classmethod
-    @contextmanager
-    def write_and_swap(cls, filename:Goodpath) -> Generator:
-        """
-        Works like "with open(...) as f:", except we first write to filename.temp and then
-        atomically swap it with the original filename once the user is done with it.
-        """
-        temp_filename:str = filename + ".temp"
-        try:
-            with open(str(temp_filename), "w") as temp_file:
-                yield temp_file
-                temp_file.flush()
-                os.fsync(temp_file.fileno())
-        finally:
-            os.replace(temp_filename, filename)
 
     @classmethod
     def load_json(cls, path : Realpath) -> Any:
@@ -382,12 +361,53 @@ class Utils:
 
     @staticmethod
     def merge(*args : dict[str, Any], **kwargs : Any) -> dict:
-        """Merges all args into one dict and returns it."""
+        """Merges all args into a new dict and returns it."""
         vals = [*args, kwargs]
         result = type(vals[0])(vals[0])
         if len(vals) > 1:
             Utils.update(result, *vals[1:])
         return result
+
+    @staticmethod
+    def load_depfile(filename : Realpath, format : str, task_cwd : Realpath) -> list[Realpath]:
+        # The contents of the C dependencies file are RELATIVE TO THE WORKING DIRECTORY
+        # NOTE: This does not handle filenames with escaped spaces in them, but I don't want to
+        # write a whole .d parser yet.
+
+        with open(str(filename), encoding="utf-8") as depcontents:
+            if format == "msvc":
+                raw_deplines = json.load(depcontents)["Data"]["Includes"] #pragma: no cover
+            elif format == "gcc":
+                raw_deplines = re.sub(r"\\\s*\n", "", depcontents.read()).split()
+            else:
+                raise Task.BROKEN(f"Invalid depfile format {format}")
+
+        deplines = []
+        for d in raw_deplines:
+            d = os.path.join(task_cwd, d)
+            if not Path.startswith(d, task_cwd) or d.endswith(":"):
+                continue
+
+            # Ignore deps that aren't present - the user might've changed something.
+            if Path.exists(d):
+                deplines.append(Realpath(d))
+
+        return deplines
+
+    @staticmethod
+    def hash_file(abs_path : Realpath) -> str:
+        env.stats.hash_calls += 1
+
+        time_a = time.perf_counter()
+        with open(str(abs_path), "rb") as f:
+            env.stats.hash_bytes += os.fstat(f.fileno()).st_size
+            digest = hashlib.file_digest(f, lambda: hashlib.blake2b(digest_size=16)).hexdigest()
+        time_b = time.perf_counter()
+
+        env.stats.hash_time += time_b - time_a
+        return digest
+
+
 
 # endregion
 # ==================================================================================================
@@ -403,7 +423,7 @@ class Dict(dict):
         all_args = [*args, kwargs]
         super().__init__(all_args[0])
         if len(all_args) > 1:
-            Utils.update(self, *all_args[1:], **kwargs)
+            Utils.update(self, *all_args[1:])
 
     def __setattr__(self, key : str, val : Any) -> None:
         self[key] = val
@@ -806,8 +826,6 @@ class Blocks(list[Literal | Macro]):
 # ==================================================================================================
 # region Expander
 
-# FIXME Does this still need tweaking so we can use any object as the scope?
-
 class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in eval()
     """
     # Hancho's text expansion system.
@@ -899,11 +917,13 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             self.trace_start(self.scope, "get", key)
             result = self.find(key)
         finally:
-            self.trace_end(self.scope, "get", key, result)
+            if result is ___:
+                self.trace_end(self.scope, "get", key, f"Lookup of {key!r} failed!")
+                raise KeyError(key)
+            else:
+                self.trace_end(self.scope, "get", key, result)
 
-        if result is ___:
-            raise KeyError(key)
-        elif isinstance(result, str):
+        if isinstance(result, str):
             # We _must_ try to expand this string in the context of the _current_ expander before
             # returning it to the caller - see 'test_read_nested_c_first'.
             return self.expand(result)
@@ -944,9 +964,9 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
     # fail on expansion failure so we can retry somewhere/somewhen else. If you can't eval a macro,
     # you return it unchanged.
 
-    def expand(self, text : str) -> Any:
+    def expand(self, text : Any) -> Any:
         if not isinstance(text, str):
-            raise TypeError(f"_expand - can't expand a {type(text)}")
+            return text
 
         var : Any = text
 
@@ -1123,18 +1143,6 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         arg = repr(arg)
 
-        #action_color = Log.RESET
-        #if action == "expand":
-        #    arg = repr(arg)
-        #    action_color = Utils.hex_to_ansi(0xFFAAAA)
-        #elif action == "eval":
-        #    arg = repr(arg)
-        #    action_color = Utils.hex_to_ansi(0xAAFFAA)
-        #elif action == "get":
-        #    action_color = Utils.hex_to_ansi(0xAAAAFF)
-        #elif action == "range":
-        #    action_color = Utils.hex_to_ansi(0xFFFFFF)
-
         if isinstance(result, Expander):
             result = result.scope
 
@@ -1152,7 +1160,6 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
             else:
                 result = repr(result)
 
-            #env.log.trace(f"{indent_color}{SCOPE_END}{scope_color}{scope_tag}{Log.RESET}.{action_color}{action}({arg}){Log.RESET} = {result_color}{result}\n")
             env.log.trace(f"{indent_color}{SCOPE_END}{result_color}{result}\n")
 
 # endregion
@@ -1663,10 +1670,10 @@ def parse_flags(*argv : str) -> Flags:
         if match := re.match(pattern=r"--([^=]+)=(.+)", string=chunk):
             key:str = match.group(1)
             val:str = match.group(2)
-            val:str = val.lower()
 
             def convert(val : Any) -> Any:
-                converters = [str_to_bool, int, float, lambda x : x]
+                # Prefer turning "0" and "1" into ints first, not bools.
+                converters = [int, float, str_to_bool, lambda x : x]
                 for c in converters:
                     try:
                         return c(val)
@@ -1804,12 +1811,12 @@ class Builtins(Scope):
             for repo in env.project._repos:
                 for task in repo.yield_tasks():
                     if task._complete:
-                        task.update_repo_stat_db()
+                        # The update_repo_stat_db method _must_ run from inside the aio context
+                        # we created for the task, otherwise it modifies the wrong repo's stat_db.
+                        task._aio_context.run(task.update_repo_stat_db)
                 repo.save_stat_db()
 
         return result
-
-#builtins = Builtins()
 
 # endregion
 # ==================================================================================================
@@ -1849,7 +1856,6 @@ class Stats:
     Build statistics and tracking vars for template expansion to catch infinite loops/recursion
     """
     def __init__(self) -> None:
-        self.stat_calls = 0
         self.hash_calls = 0
         self.hash_bytes = 0
         self.hash_time : float = 0
@@ -1900,7 +1906,8 @@ class Env(Scope):
             stats   = ___,
             stdout  = sys.stdout,
         )
-        super().__setattr__("_cv", contextvars.ContextVar("env", default = env))
+        self._cv : contextvars.ContextVar[Globals]
+        super().__setattr__("_cv", contextvars.ContextVar[Globals]("env", default = env))
 
     def __getattr__(self, key : str) -> Any:
         try:
@@ -1911,18 +1918,18 @@ class Env(Scope):
     def __setattr__(self, key : str, val : Any) -> None:
         self._cv.get()[key] = val
 
-    def get(self) -> Dict:
+    def get(self) -> Globals:
         return self._cv.get()
 
-    def set(self, env : Dict) -> contextvars.Token[Dict]:
+    def set(self, env : Globals) -> contextvars.Token[Globals]:
         return self._cv.set(env)
 
-    def reset(self, token : contextvars.Token[Dict]) -> None:
+    def reset(self, token : contextvars.Token[Globals]) -> None:
         return self._cv.reset(token)
 
     def fork(self) -> contextvars.Token:
         """When we load a new script, it gets a fresh copy of its parent script's env via fork()."""
-        new_globals = self._cv.get().fork()
+        new_globals : Globals = cast(Globals, self._cv.get().fork())
         return self._cv.set(new_globals)
 
 env = Env()
@@ -1994,30 +2001,6 @@ class Repo(Scope):
         else:
             env.log.verbose(Log.DRED + f"Stat db not found: {self.stat_db_path}\n")
 
-    # FIXME this should go to Utils
-    @classmethod
-    def load_depfile(cls, filename : Realpath, format : str, task_cwd : Realpath) -> list[Realpath]:
-        # The contents of the C dependencies file are RELATIVE TO THE WORKING DIRECTORY
-        # NOTE: This does not handle filenames with escaped spaces in them, but I don't want to
-        # write a whole .d parser yet.
-
-        with open(str(filename), encoding="utf-8") as depcontents:
-            if format == "msvc":
-                raw_deplines = json.load(depcontents)["Data"]["Includes"] #pragma: no cover
-            elif format == "gcc":
-                raw_deplines = re.sub(r"\\\s*\n", "", depcontents.read()).split()
-            else:
-                raise Task.BROKEN(f"Invalid depfile format {format}")
-
-        deplines = []
-        for d in raw_deplines:
-            d = os.path.join(task_cwd, d)
-            if not d.startswith(task_cwd) or d.endswith(":"):
-                continue
-            deplines.append(Realpath(d))
-
-        return deplines
-
     def save_stat_db(self) -> None:
         env.log.verbose(Log.DGREEN + f"Saving stat_db {self.stat_db_path}\n")
         Utils.save_json(self._stat_db, self.stat_db_path)
@@ -2040,67 +2023,17 @@ class Repo(Scope):
         for script in self._scripts:
             yield from script._tasks
 
-    # FIXME move to Utils
-    @classmethod
-    def hash_file(cls, abs_path : Realpath) -> str:
-        env.stats.hash_calls += 1
-
-        time_a = time.perf_counter()
-        with open(str(abs_path), "rb") as f:
-            env.stats.hash_bytes += os.fstat(f.fileno()).st_size
-            digest = hashlib.file_digest(f, lambda: hashlib.blake2b(digest_size=16)).hexdigest()
-        time_b = time.perf_counter()
-
-        env.stats.hash_time += time_b - time_a
-        return digest
-
-    # FIXME move to Utils
-    def stat_file(self, file : Realpath) -> dict:
-        env.stats.stat_calls += 1
-
-        _hash = self.hash_file(file)
-        _stat = os.stat(file)
-
-        stat = {
-            "hash": _hash,
-            "st_size": _stat.st_size,
-            "st_mtime_ns": _stat.st_mtime_ns,
-        }
-
-        return stat
-
     def update_stat(self, file : Realpath, command : command_type) -> None:
-        new_stat = self.stat_file(file)
+        new_stat = {}
+        new_stat['hash'] = Utils.hash_file(file)
         if command is not None:
             new_stat['command'] = Dumper.depointer(str(command))
+
         if file in self._stat_db:
             lhs = self._stat_db[file]
             Utils.update(lhs, new_stat)
         else:
             self._stat_db[file] = new_stat
-
-    def stat_changed(self, file : Realpath) -> str | None:
-        if file not in self._stat_db:
-            return f"Stat missing for {file}"
-
-        old_stat = self._stat_db[file]
-        new_stat = self.stat_file(file)
-
-        if old_stat["st_mtime_ns"] != new_stat["st_mtime_ns"]:
-            return f"Mtime mismatch for {file}"
-
-        if old_stat["st_size"] != new_stat["st_size"]:
-            return f"Size mismatch for {file}"
-
-        if old_stat["hash"] != new_stat["hash"]:
-            return f"Hash mismatch for {file}"
-
-        return None
-
-    def command_changed(self, file : Realpath, command : command_type) -> bool:
-        old_command : str = self._stat_db[file]['command']
-        new_command : str = Dumper.depointer(str(command))
-        return old_command != new_command
 
 # endregion
 # ==================================================================================================
@@ -2160,7 +2093,6 @@ class Script(Scope):
         else:
             raise KeyError(key)
 
-
     def exec(self) -> None:
         """
         Run the actual code inside the script, then merge the script's locals into the env.
@@ -2181,6 +2113,7 @@ class Script(Scope):
                 exec(code, env_dict, self._locals)
             except Exception as _:
                 traceback.print_exc()
+                raise
             finally:
                 del env_dict.__builtins__
 
@@ -2215,27 +2148,13 @@ class Task(Scope):
 
         Utils.update(self.__dict__, *args, kwargs)
 
-        # Expand all input fields. These _must_ be expandable into filenames or tasks right now, as
-        # we need to queue up input tasks before this task starts.
-
-        # We can't expand the rest yet as commands or paths may depend on the paths of the output
-        # files from the input tasks, which we don't know until the input tasks are complete.
-
-        ex = Expander(self)
-        self.cwd = Realpath(ex.expand(self.cwd))
-
-        for k, v in self.__dict__.items():
-            if k.startswith("in_") and isinstance(v, str):
-                self.__dict__[k] = ex.expand(v)
-
-        # ----------------------------------------
-
         # Add all input fields that are tasks to _in_tasks so we can await them later.
+        # Note - we have to append to in_tasks and then copy to _in_tasks, otherwise we end up
+        # adding the contents of _in_tasks to _in_tasks.
         in_tasks = []
         for leaf in Utils.leaves(self.__dict__):
             if isinstance(leaf, Task):
                 in_tasks.append(leaf)
-
         self._in_tasks = in_tasks
 
         # These two have to be dicts so that downstream tasks can pick named outputs from it if
@@ -2262,8 +2181,6 @@ class Task(Scope):
         self._stderr_text : str = ""
         self._deplines : list[Realpath] = []
 
-        # ----------------------------------------
-
         env.script._tasks.append(self)
 
         # Auto-start the task if it was created dynamically during the build.
@@ -2272,9 +2189,6 @@ class Task(Scope):
 
     def __dump__(self, key : str, opts : Dumper.Opts) -> str:
         return Dumper._dump_scope(key, self, opts)
-
-    def __getattr__(self, key : str) -> Any:
-        return getattr(self, key)
 
     def __copy__(self) -> NoReturn:
         # Tasks must _not_ be copied or we'll hit the "Multiple tasks generate file X" checks.
@@ -2285,7 +2199,6 @@ class Task(Scope):
 
     def create_aio_task(self) -> None:
         assert Utils.in_event_loop()
-
         if self._aio_task is None:
             t = asyncio.create_task(self.task_top(), context=self._aio_context)
             setattr(t, "hancho_task", self)  # noqa: B010
@@ -2296,7 +2209,6 @@ class Task(Scope):
     def queue_task(self) -> None:
         if self._enabled:
             return
-
         self._enabled = True
         env.stats.tasks_enabled += 1
 
@@ -2327,43 +2239,29 @@ class Task(Scope):
         return self._out_files
 
     async def task_main(self) -> None:
-
-        # ------------------------------------
         # Await all tasks in our input fields and then flatten them.
-
         await self.await_inputs()
 
-        # ------------------------------------
         # We're ready to run.
-
         env.stats.tasks_started += 1
         self._task_id = env.stats.tasks_started
 
-        # ------------------------------------
         # Expand all mandatory fields in the raw config and fix raw file paths.
-
-        # with Expander(self).trace_range("expand_task")):
         self.expand_task()
 
-        # ------------------------------------
         # Inputs are ready, templates are expanded, see if everything's sane before we try running
         # commands.
-
         self.sanity_check()
 
-        # ------------------------------------
         # Dry runs early out after the task is initialized but before we do .exists() checks or
         # run any commands.
-
         if self.dry_run:
             return
 
-        # ------------------------------------
         # Paths updated. See if we need to rebuild our outputs.
-
         if self.in_depfile and Path.isfile(self.in_depfile):
             real_depfile = Realpath(self.in_depfile)
-            self._deplines = Repo.load_depfile(real_depfile, self.depformat, self.cwd)
+            self._deplines = Utils.load_depfile(real_depfile, self.depformat, self.cwd)
 
         text  = repr(self.name) if self.name else ""
         text += " : " if self.name and self.desc else ""
@@ -2375,19 +2273,13 @@ class Task(Scope):
             self.log_task(Log.VERBOSE, Log.YELLOW + f"Task {text}: {Log.DGREEN}Clean!\n")
             return
 
-        # ------------------------------------
         # Wait for enough jobs to free up to run this task.
-
         self._cores = await env.runner.acquire(self.job_size)
 
-        # ------------------------------------
         # Print what we're about to run
-
         self.log_task(Log.INFO, Log.YELLOW + f"Task {text}: {Log.DBLUE + reason}\n")
 
-        # ------------------------------------
         # Run all the commands
-
         curlify = str.maketrans({"«" : "{", "»" : "}"})
 
         time_a = time.perf_counter()
@@ -2402,9 +2294,7 @@ class Task(Scope):
         time_b = time.perf_counter()
         self.log_task(Log.VERBOSE, Log.DBLUE + f"Task took {time_b - time_a:8.6f} seconds\n")
 
-        # ------------------------------------
         # See if the task wrote all its output files
-
         for file in Utils.leaves(self._out_files):
             if not os.path.exists(file):
                 raise Task.FAILED(f"Task ran, but output file still missing: {file}")
@@ -2412,24 +2302,26 @@ class Task(Scope):
         # And we're done
 
     def update_repo_stat_db(self) -> None:
+        repo = cast(Repo, env.repo)
+
+        # Reload the depfile post-build so we pick up new deps
         with chdir(self.cwd):
-            # Reload the depfile post-build so we pick up new deps
             if self.in_depfile and Path.isfile(self.in_depfile):
-                self._deplines = Repo.load_depfile(Realpath(self.in_depfile), self.depformat, self.cwd)
+                self._deplines = Utils.load_depfile(Realpath(self.in_depfile), self.depformat, self.cwd)
 
             for file in Utils.leaves([self._in_files, self._deplines]):
                 if Path.exists(file):
-                    env.repo.update_stat(file, None)
+                    repo.update_stat(Realpath(file), None)
 
             for file in Utils.leaves(self._out_files):
                 if Path.exists(file):
-                    env.repo.update_stat(file, self.command)
+                    repo.update_stat(Realpath(file), self.command)
+
+    # NOTE: Hancho _cannot_ have dependency cycles unless you do something really sketchy via
+    # modifying tasks after they're created but before they're started. If you point task B's
+    # inputs at task A and task A's inputs at task B and it blows up, that's on you.
 
     async def await_inputs(self) -> None:
-        # NOTE: Hancho _cannot_ have dependency cycles unless you do something really sketchy via
-        # modifying tasks after they're created but before they're started. If you point task B's
-        # inputs at task A and task A's inputs at task B and it blows up, that's on you.
-
         # Await all input tasks and check if any of them had errors.
 
         async def await_field(key : str, val : Any) -> Any:
@@ -2460,11 +2352,12 @@ class Task(Scope):
         # Then we expand all io fields and fix their paths.
         try:
             ex.trace_start(ex.scope, "range", "expand io fields")
-            io_fields = [k for k in self.__dict__ if k.startswith("in_") or k.startswith("out_")]
 
-            for field_name in io_fields:
-                files = self.__dict__[field_name]
-                files = [ex.expand(file) for file in Utils.leaves(files)]
+            for field_name, field_val in self.__dict__.items():
+                if not (field_name.startswith("in_") or field_name.startswith("out_")):
+                    continue
+
+                files = [ex.expand(file) for file in Utils.leaves(field_val)]
 
                 goodfiles = self.fix_paths(field_name, files, script_root, script_dest)
                 self.__dict__[field_name] = goodfiles[0] if len(goodfiles) == 1 else goodfiles
@@ -2486,12 +2379,12 @@ class Task(Scope):
         # _this_ task as a context, all other tasks using the shared data will get
         # incorrectly-expanded values.
 
-        self.command = [(ex.expand(c) if isinstance(c, str) else c) for c in Utils.leaves(self.command)]
+        # Instead, we only expand the fields required to run a task.
+        required_keys = ['name', 'desc', 'command', 'cwd', 'depformat', 'dest', 'dry_run', 'force', 'strict', 'job_size']
 
+        self.command = [ex.expand(c) for c in Utils.leaves(self.command)]
         if len(self.command) == 1:
             self.command = self.command[0]
-
-        required_keys = ['name', 'desc', 'command', 'cwd', 'depformat', 'dest', 'dry_run', 'force', 'job_size']
 
         for key in required_keys:
             val = self.__dict__[key]
@@ -2532,14 +2425,19 @@ class Task(Scope):
         if not Path.startswith(self.dest, env.repo.root):
             raise Task.BROKEN(f"The build destination {self.dest} is not under the repo root {env.repo.root}")
 
-        has_str      = any(isinstance(x, str)                     for x in Utils.leaves(self.command))
-        has_callable = any(isinstance(x, abc.Callable)            for x in Utils.leaves(self.command))
-        has_other    = any(not isinstance(x, (str, abc.Callable)) for x in Utils.leaves(self.command))
+        has_str = False
+        has_callable = False
+
+        for command in Utils.leaves(self.command):
+            if isinstance(command, str):
+                has_str = True
+            elif isinstance(command, abc.Callable):
+                has_callable = True
+            else:
+                raise Task.BROKEN(f"Command contains a non-string/callable: {self.command}")
 
         if has_str and has_callable:
             raise Task.BROKEN(f"Command list is a mix of strings and callables: {self.command}")
-        if has_other:
-            raise Task.BROKEN(f"Command contains a non-string/callable: {self.command}")
 
         # In strict mode, we mark a task broken if its command still has delimiters in it.
         if self.strict:
@@ -2573,6 +2471,8 @@ class Task(Scope):
         Figures out why we have to run a Task, or returns "" if we don't.
         """
 
+        repo = cast(Repo, env.repo)
+
         if self.force:
             return "Task forced to rebuild"
 
@@ -2585,15 +2485,14 @@ class Task(Scope):
         all_files = [self._in_files, self._out_files, self._deplines]
 
         for file in Utils.leaves(all_files):
-            if not Path.isfile(file):
-                return f"File missing: {file!r}"
-            file = Realpath(file)
-            if reason := env.repo.stat_changed(file):
-                return reason
+            if file not in repo._stat_db:
+                return f"Stat missing for {file}"
 
-        for file in Utils.leaves(self._out_files):
-            file = Realpath(file)
-            if env.repo.command_changed(file, self.command):
+            old_stat = repo._stat_db[file]
+            if old_stat["hash"] != Utils.hash_file(file):
+                return f"Hash mismatch for {file}"
+
+            if "command" in old_stat and old_stat['command'] != Dumper.depointer(str(self.command)):
                 return f"Command mismatch for {file!r}"
 
         # No changes, no reason to rebuild.
@@ -2690,6 +2589,7 @@ class Task(Scope):
             if not env.log._line_buffer:
                 env.log._log(level, "", f"[{self._task_id:3d}/{env.stats.tasks_enabled:3d}] ")
             env.log._log(level, color, line)
+    out_file = None
 
 # endregion
 
@@ -2717,7 +2617,6 @@ def init(argv : list[str], stdout : TextIO) -> None:
     env.builtins = Builtins()
     env.stats    = Stats()
     env.stdout   = stdout
-    env.script   = ___
     env.project  = Project(flags.project, file = file)
     env.project.init()
 
@@ -2739,7 +2638,6 @@ def main() -> int:
     # ------------------------------------
     # Init env and load top script
 
-    init(sys.argv, sys.stdout)
     env.log.verbose(Log.ORANGE + f"Running top script {Log.RESET}{Path.relpath(env.script.path, Goodpath(os.getcwd()))}\n")
     with env.log.indenter(Log.VERBOSE, Log.ORANGE):
         env.script.exec()
@@ -2788,7 +2686,9 @@ if __name__ == "__main__":
     # we failed to catch an exception during load/build. The 'except' clause should catch
     # Exception and not BaseException so ctrl-c doesn't get misinterpreted as a Hancho bug.
     try:
-        sys.exit(main())
+        init(sys.argv, sys.stdout)
+        with chdir(env.project.root):
+            sys.exit(main())
     except Exception:
         print(f"{Log.RED}Hancho hit an unhandled exception:{Log.RESET}\n")
         print(traceback.format_exc())
