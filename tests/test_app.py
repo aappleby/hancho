@@ -9,8 +9,6 @@ from typing import Any
 
 import hancho
 
-# FIXME we need some tests that run hancho as if it were launched from the command line
-
 cvg : contextvars.ContextVar[hancho.Script] = contextvars.ContextVar("CVG")
 
 # --------------------------------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 set -e
 clear
-find . -name build | xargs rm -rf
+#find . -name build | xargs rm -rf
+find . -type d -name build -prune -exec rm -rf {} +
 python -m unittest
 hancho -lverbose --log.wrap=true
 tree build > build/file_tree.txt

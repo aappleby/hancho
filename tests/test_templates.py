@@ -198,15 +198,13 @@ class TestTemplates(unittest.TestCase):
         self.assertEqual("Hello Template World!", d.expand("{a}"))
 
     def test_template_to_macro(self) -> None:
-        # template expands to macro, macro refers to something in up, thing in up is a template -
-        # second template should expand in up, not top
-        # FIXME
+        # FIXME template expands to macro, macro refers to something in up, thing in up is a template -
+        # FIXME second template should expand in up, not top
         pass
 
     def test_macro_to_template(self) -> None:
-        # macro refers to something in up, thing in up is a template, template produces a macro -
-        # the second macro should eval in up, not top
-        # FIXME
+        # FIXME macro refers to something in up, thing in up is a template, template produces a macro -
+        # FIXME the second macro should eval in up, not top
         pass
 
     def test_macro_passthrough(self) -> None:
@@ -315,45 +313,3 @@ class TestTemplates(unittest.TestCase):
         self.assertEqual('\"2 + 2\"', d.expand("{bar}"))
         self.assertEqual('1 + 1 \"2 + 2\"', d.expand("{foo} {bar}"))
 
-#    # FIXME broken
-#    def _test_inline_script(self):
-#        # Load a tiny test script.
-#
-#        env = hancho.env
-#        parent_script = env.script
-#
-#        script_path = os.path.join(os.getcwd(), "fake_script.hancho")
-#        source = textwrap.dedent("""
-#        foo_in_script = [1, 2, 3]
-#        """)
-#
-#        child_params = Dict(
-#            path = script_path,
-#            root = os.path.dirname(script_path),
-#            is_repo = True,
-#            blarp = 1234
-#        )
-#
-#        script = load_script(
-#            env,
-#            parent=parent_script,
-#            #child_params=child_params,
-#            source=source
-#        )
-#
-#        #with hancho.cv_script.enter(script):
-#
-#            # Expanding 'Task' should read from hancho.py
-#            #self.assertEqual(hancho.Task, Dict().expand("{Task}"))
-#
-#            # Expanding 'blarp' should read from the options passed into the script
-#            #self.assertEqual(1234, Dict().expand("{blarp}"))
-#
-#            # Expanding 'foo_in_script' should read from the script module...
-#            #self.assertEqual([1, 2, 3], Dict().expand("{foo_in_script}"))
-#
-#        # but not after we've left the script context.
-#
-#        #self.assertEqual("{foo_in_script}", Dict().expand("{foo_in_script}"))
-#        #self.assertEqual("{blarp}", Dict().expand("{blarp}"))
-#        self.assertIsNotNone(script)

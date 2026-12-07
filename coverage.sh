@@ -1,8 +1,9 @@
 set -e
 clear
-rm -rf build
-rm -rf scratch/build
-rm -rf tests/build
+find . -type d -name build -prune -exec rm -rf {} +
+#rm -rf build
+#rm -rf scratch/build
+#rm -rf tests/build
 #python -m unittest
 coverage erase
 coverage run -a -m unittest

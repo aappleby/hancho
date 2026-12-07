@@ -1,0 +1,10 @@
+# The command line should contain --hello.flag.world=hello, and we should be able to read it here.
+
+result1 = hello.flag.world
+assert result1 == "hello"
+
+# And that flag should be available to templates.
+
+ex = Expander(Dict())
+result2 = ex.expand("{hello.flag.world}")
+assert result2 == "hello"

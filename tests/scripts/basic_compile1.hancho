@@ -17,4 +17,4 @@ link_cpp_bin = Tool(
     in_objs  = None,
 )
 
-hello = link_cpp_bin(in_objs = hello_o, out_bin = "hello_world")
+hello = link_cpp_bin(in_objs = hello_o, out_bin = "hello_world1")

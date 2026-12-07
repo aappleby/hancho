@@ -12,7 +12,7 @@
       "program": "${workspaceFolder}/hancho.py",
       "console" : "internalConsole",
       "args"    : ["--log.level=trace", "--log.wrap=true"],
-      "preLaunchTask": "wipe_workspace_build"
+      "preLaunchTask": "wipe_build"
     },
 
 //    {
@@ -25,7 +25,7 @@
 //      //"args"    : ["-ltrace", "--floobert=schoobert", "--train.goes=choochoo", "--project.spargy=3484"],
 //      //"args"    : ["-ltrace", "--log.width=120"],
 //      "args"    : ["-ldebug", "--log.width=120"],
-//      //"preLaunchTask": "wipe_scratch_build"
+//      //"preLaunchTask": "wipe_build"
 //    },
 
     {
@@ -38,7 +38,7 @@
       //"args"    : ["-ltrace", "--floobert=schoobert", "--train.goes=choochoo", "--project.spargy=3484"],
       //"args"    : ["-ltrace", "--log.width=120"],
       "args"    : ["--log.level=trace", "--log.wrap=True", "-f=scratch/build.hancho", "--myflag=very_flaggy"],
-      //"preLaunchTask": "wipe_scratch_build"
+      //"preLaunchTask": "wipe_build"
     },
 
     {
@@ -51,7 +51,19 @@
       //"args"    : ["-ltrace", "--floobert=schoobert", "--train.goes=choochoo", "--project.spargy=3484"],
       //"args"    : ["-ltrace", "--log.width=120"],
       "args"    : ["-ldebug", "--log.width=120", "-f=scratch/matrix/build.hancho"],
-      //"preLaunchTask": "wipe_scratch_build"
+      //"preLaunchTask": "wipe_build"
+    },
+
+    {
+      "name"    : "Debug tests/scripts/basic_compile.hancho",
+      "type"    : "debugpy",
+      "request" : "launch",
+      "program" : "${workspaceFolder}/hancho.py",
+      "cwd"     : "${workspaceFolder}/tests/scripts",
+      "console" : "internalConsole",
+      // "hancho -w -lverbose -C scripts -f basic_compile.hancho"
+      "args"    : ["-lverbose", "--log.width=80", "-f=basic_compile.hancho"],
+      "preLaunchTask": "wipe_build"
     },
 
 

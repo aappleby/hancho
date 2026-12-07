@@ -1,0 +1,4 @@
+tools = load_script("basic_tools.hancho")
+
+hello_o = tools.compile_cpp(in_src = "src/main.cpp")
+hello   = tools.link_cpp_bin(in_objs = hello_o, out_bin = "hello_world2")

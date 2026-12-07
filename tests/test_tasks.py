@@ -15,7 +15,7 @@ from typing import Any, NoReturn, cast
 import hancho
 
 # FIXME we need some tests that verify that using a shared data structure in multiple tasks
-# (see gcc_flags) does _not_ modify it even if it contains template stuff.
+# FIXME (see gcc_flags) does _not_ modify it even if it contains template stuff.
 
 #import contextvars
 #cvg : contextvars.ContextVar[hancho.Script] = contextvars.ContextVar("CVG")
