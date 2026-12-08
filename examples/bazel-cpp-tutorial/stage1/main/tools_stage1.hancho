@@ -48,7 +48,7 @@ compile_cpp = Tool(
 )
 
 link_cpp_bin = Tool(
-    desc     = "Linking {basename(in_objs)} -> {basename(out_bin)}",
+    #desc     = "Linking {basename(in_objs)} -> {basename(out_bin)}",
     command  = "gcc {ld_flags} {in_objs} -o {out_bin} {ld_libs}",
     #----------
     ld_flags = ld_flags,

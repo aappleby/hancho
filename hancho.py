@@ -37,7 +37,7 @@ import sys
 import textwrap
 import time
 import traceback
-from collections import Counter, abc
+from collections import abc
 from collections.abc import Generator
 from contextlib import chdir, contextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -134,6 +134,7 @@ VBAR     = "┃"
 HBAR     = "━"
 TLCORNER = "┏"
 BLCORNER = "┗"
+TEE      = "┣"
 
 RANGE_START = f"{TLCORNER}{HBAR}{HBAR}{HBAR} "
 RANGE_END   = f"{BLCORNER}{HBAR}{HBAR}{HBAR} "
@@ -368,7 +369,7 @@ class Utils:
         return result
 
     @staticmethod
-    def load_depfile(filename : Realpath, format : str, task_cwd : Realpath) -> list[Realpath]:
+    def load_depfile(filename : Realpath, format : str, task_cwd : Realpath) -> list[Goodpath]:
         # The contents of the C dependencies file are RELATIVE TO THE WORKING DIRECTORY
         # NOTE: This does not handle filenames with escaped spaces in them, but I don't want to
         # write a whole .d parser yet.
@@ -377,20 +378,13 @@ class Utils:
             if format == "msvc":
                 raw_deplines = json.load(depcontents)["Data"]["Includes"] #pragma: no cover
             elif format == "gcc":
-                raw_deplines = re.sub(r"\\\s*\n", "", depcontents.read()).split()
+                contents = depcontents.read()
+                flat = re.sub(r"\\\s*\r?\n", "", contents)
+                raw_deplines = flat.split()[1:]
             else:
                 raise Task.BROKEN(f"Invalid depfile format {format}")
 
-        deplines = []
-        for d in raw_deplines:
-            d = os.path.join(task_cwd, d)
-            if not Path.startswith(d, task_cwd) or d.endswith(":"):
-                continue
-
-            # Ignore deps that aren't present - the user might've changed something.
-            if Path.exists(d):
-                deplines.append(Realpath(d))
-
+        deplines = [Goodpath(d) for d in raw_deplines]
         return deplines
 
     @staticmethod
@@ -558,7 +552,12 @@ class Log:
         for line in lines:
             if self._line_buffer == "":
                 self._line_buffer += f"[{time.perf_counter() - self._time_origin:8.3f}] " if self.timestamp else ""
-                self._line_buffer += f"{VBAR}{Log.RESET} ".join([*self._indent_stack, ""])
+                for color in self._indent_stack:
+                    self._line_buffer += f"{color}{VBAR}{Log.RESET} "
+                #for color in self._indent_stack[:-1]:
+                #    self._line_buffer += f"{color}{VBAR}{Log.RESET} "
+                #if self._indent_stack:
+                #    self._line_buffer += f"{self._indent_stack[-1]}{TEE}{Log.RESET} "
 
             self._line_buffer += color
 
@@ -1805,11 +1804,6 @@ class Builtins(Scope):
         # Update stat DBs.
         if not env.build.dry_run:
             for repo in env.project._repos:
-                for task in repo.yield_tasks():
-                    if task._complete:
-                        # The update_repo_stat_db method _must_ run from inside the aio context
-                        # we created for the task, otherwise it modifies the wrong repo's stat_db.
-                        task._aio_context.run(task.update_repo_stat_db)
                 repo.save_stat_db()
 
         return result
@@ -1990,9 +1984,7 @@ class Repo(Scope):
     def load_stat_db(self) -> None:
         if Path.isfile(self.stat_db_path):
             env.log.verbose(f"Loading stat_db {self.stat_db_path}\n")
-            json_stats = Utils.load_json(self.stat_db_path)
-            for file, json_stat in json_stats.items():
-                self._stat_db[file] = json_stat
+            self._stat_db = Utils.load_json(self.stat_db_path)
         else:
             env.log.verbose(Log.DRED + f"Stat db not found: {self.stat_db_path}\n")
 
@@ -2000,35 +1992,23 @@ class Repo(Scope):
         env.log.verbose(Log.DGREEN + f"Saving stat_db {self.stat_db_path}\n")
         Utils.save_json(self._stat_db, self.stat_db_path)
 
-    def save_comp_db(self) -> None:
-        pass
-        ## Haven't tested this in an IDE, but I think it matches the spec.
-        #script = cvg.get()
-        #builtins.log.verbose(f"Saving comp_db {comp_db_path}\n")
-        #comp_db = []
-        #for file, stat in self._stat_db.items():
-        #    comp_db.append({
-        #        "directory" : stat.cwd,
-        #        "command"   : Dumper.depointer(str(command)),
-        #        "file"      : Path.relpath(file, stat.cwd),
-        #    })
-        #Utils.save_json(comp_db, comp_db_path)
+#    def save_comp_db(self) -> None:
+#        pass
+#        ## Haven't tested this in an IDE, but I think it matches the spec.
+#        #script = cvg.get()
+#        #builtins.log.verbose(f"Saving comp_db {comp_db_path}\n")
+#        #comp_db = []
+#        #for file, stat in self._stat_db.items():
+#        #    comp_db.append({
+#        #        "directory" : stat.cwd,
+#        #        "command"   : Dumper.depointer(str(command)),
+#        #        "file"      : Path.relpath(file, stat.cwd),
+#        #    })
+#        #Utils.save_json(comp_db, comp_db_path)
 
     def yield_tasks(self) -> abc.Iterator[Task]:
         for script in self._scripts:
             yield from script._tasks
-
-    def update_stat(self, file : Realpath, command : command_type) -> None:
-        new_stat = {}
-        new_stat['hash'] = Utils.hash_file(file)
-        if command is not None:
-            new_stat['command'] = Dumper.depointer(str(command))
-
-        if file in self._stat_db:
-            lhs = self._stat_db[file]
-            Utils.update(lhs, new_stat)
-        else:
-            self._stat_db[file] = new_stat
 
 # endregion
 # ==================================================================================================
@@ -2174,7 +2154,9 @@ class Task(Scope):
 
         self._stdout_text : str = ""
         self._stderr_text : str = ""
-        self._deplines : list[Realpath] = []
+        self._deplines : list[Goodpath] = []
+
+        self._db = {}
 
         env.script._tasks.append(self)
 
@@ -2258,23 +2240,27 @@ class Task(Scope):
             real_depfile = Realpath(self.in_depfile)
             self._deplines = Utils.load_depfile(real_depfile, self.depformat, self.cwd)
 
-        text  = repr(self.name) if self.name else ""
-        text += " : " if self.name and self.desc else ""
-        text += repr(self.desc) if self.desc else ""
-
-        self.log_task(Log.INFO, Log.YELLOW + f"Task {text}\n")
-
         reason = self.rebuild_reason()
+
+        text  = ""
+        if reason:
+            text += Log.SKY
+        else:
+            text += Log.GREEN
+        text += self.desc if self.desc else f"Task {self.name}"
+        text += "\n"
+        self.log_task(Log.INFO, text)
+
+        if reason:
+            self.log_task(Log.VERBOSE, f"  " + reason + "\n")
+
         if not reason:
             self._skipped = True
-            self.log_task(Log.VERBOSE, Log.DGREEN  + "  Clean!\n")
             return
+
 
         # Wait for enough jobs to free up to run this task.
         self._cores = await env.runner.acquire(self.job_size)
-
-        # Print what we're about to run
-        self.log_task(Log.INFO, Log.YELLOW + Log.DBLUE + "  " + reason + "\n")
 
         # Run all the commands
         curlify = str.maketrans({"«" : "{", "»" : "}"})
@@ -2283,36 +2269,44 @@ class Task(Scope):
         for c in Utils.leaves(self.command):
             if isinstance(c, str):
                 c = c.translate(curlify)
+                # Prints "some/folder$ g++ blah blah blah"
+
+                self.log_task(Log.INFO, f"  {Path.relpath(self.cwd, env.repo.root)}$ {c}\n")
+
                 await self.run_command(c)
             elif isinstance(c, abc.Callable):
                 await self.call_callback(c)
             else:
                 raise TypeError(type(c))
         time_b = time.perf_counter()
-        self.log_task(Log.VERBOSE, Log.DBLUE + f"  Task took {time_b - time_a:8.6f} seconds\n")
+        self.log_task(Log.DEBUG, Log.DBLUE + f"  Task took {time_b - time_a:8.6f} seconds\n")
 
         # See if the task wrote all its output files
         for file in Utils.leaves(self._out_files):
             if not os.path.exists(file):
                 raise Task.FAILED(f"Task ran, but output file still missing: {file}")
 
-        # And we're done
+        # And we're done. Save all dependencies to repo._stat_db
 
-    def update_repo_stat_db(self) -> None:
-        repo = cast(Repo, env.repo)
+        if not (env.build.dry_run):
+            repo = cast(Repo, env.repo)
 
-        # Reload the depfile post-build so we pick up new deps
-        with chdir(self.cwd):
+            # Reload the depfile post-build so we pick up new deps
+            new_deplines = []
             if self.in_depfile and Path.isfile(self.in_depfile):
-                self._deplines = Utils.load_depfile(Realpath(self.in_depfile), self.depformat, self.cwd)
+                new_deplines = Utils.load_depfile(Realpath(self.in_depfile), self.depformat, self.cwd)
 
-            for file in Utils.leaves([self._in_files, self._deplines]):
-                if Path.exists(file):
-                    repo.update_stat(Realpath(file), None)
-
-            for file in Utils.leaves(self._out_files):
-                if Path.exists(file):
-                    repo.update_stat(Realpath(file), self.command)
+            for _out in Utils.leaves(self._out_files):
+                repo._stat_db[_out] = {
+                    "hash": Utils.hash_file(_out),
+                    "command": Dumper.depointer(str(self.command)),
+                    "files": []
+                }
+                all_inputs = set(Utils.leaves([self._in_files, new_deplines]))
+                for _in in all_inputs:
+                    repo._stat_db[_out]["files"].append(
+                        {"path":_in, "hash":Utils.hash_file(_in)}
+                    )
 
     # NOTE: Hancho _cannot_ have dependency cycles unless you do something really sketchy via
     # modifying tasks after they're created but before they're started. If you point task B's
@@ -2458,10 +2452,9 @@ class Task(Scope):
         # Check for missing inputs. We have to check dry_run, as the input files may only exist if
         # we're really running tasks.
         if not self.dry_run:
-            for files in self._in_files.values():
-                for file in files:
-                    if not Path.exists(file):
-                        raise Task.BROKEN(f"Input file missing - {file}")
+            for file in Utils.leaves(self._in_files):
+                if not Path.exists(file):
+                    raise Task.BROKEN(f"Input file missing - {file}")
 
     def rebuild_reason(self) -> str:
         """
@@ -2479,22 +2472,39 @@ class Task(Scope):
         if not any(Utils.leaves(self._out_files)):
             return "Always rebuild a task with no outputs"
 
-        all_files = [self._in_files, self._out_files, self._deplines]
+        # For each file generated by this task, check that the command stored in the stat db
+        # matches this task's command, that the sets of inputs in the db and the task match, and
+        # that hashes of all input files match.
 
-        # We check existence and hash value for all files referenced by the task...
-        for file in Utils.leaves(all_files):
+        for file in Utils.leaves(self._out_files):
             if file not in repo._stat_db:
                 return f"Stat missing for {file}"
 
             old_stat = repo._stat_db[file]
-            if old_stat["hash"] != Utils.hash_file(file):
-                return f"Hash mismatch for {file}"
 
-        # ...but we only care about stat.command for the files generated by this task.
-        for file in Utils.leaves(self._out_files):
-            old_stat = repo._stat_db[file]
-            if "command" in old_stat and old_stat['command'] != Dumper.depointer(str(self.command)):
+            old_in_files = {file["path"] for file in old_stat["files"]}
+            new_in_files = {*Utils.leaves(self._in_files), *self._deplines}
+
+            if old_in_files != new_in_files:
+                return "The set of input files for the task has changed"
+
+            for file in new_in_files:
+                if not Path.isfile(file):
+                    raise Task.BROKEN(f"Dependency in stat_db missing - {file}")
+
+            # Check that the command matches
+            new_command = Dumper.depointer(str(self.command))
+            if old_stat['command'] != new_command:
                 return f"Command mismatch for {file!r}"
+
+            # Check that hashes of all inputs match
+            for item in old_stat["files"]:
+                path = item["path"]
+                old_hash = item["hash"]
+
+                new_hash = Utils.hash_file(path)
+                if old_hash != new_hash:
+                    return f"Hash mismatch for {file}"
 
         # No changes, no reason to rebuild.
         return ""
@@ -2503,9 +2513,6 @@ class Task(Scope):
         """
         Runs a single command in a task as a subprocess in asyncio.
         """
-
-        # Prints "some/folder$ g++ blah blah blah"
-        self.log_task(Log.INFO, Log.GRAY3 + f"  {Path.relpath(self.cwd, env.repo.root)}$ {command}\n")
 
         proc = None
         try:
@@ -2615,6 +2622,9 @@ def init(argv : list[str], stdout : TextIO) -> None:
     log.trace  (Log.GRAY3 + "Trace mode on\n")
     log.trace  (Log.GRAY3 + Dumper.dump(flags) + "\n")
 
+    log.info(Log.GRAY3 + "test" + Log.WHITE + "foo" + Log.RESET + "bar" + Log.BLUE + "foo" + Log.RESET + "bar\n")
+
+
     os.chdir(root)
 
     file  = flags.project.get('file', "build.hancho")
@@ -2702,6 +2712,8 @@ if __name__ == "__main__":
 
         # Re-raise in debug builds so the debugger will stop execution.
         raise
+    finally:
+        print(Log.RESET, end = "")
 
 #endregion
 # ==================================================================================================

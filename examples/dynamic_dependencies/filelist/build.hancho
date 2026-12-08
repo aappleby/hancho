@@ -32,6 +32,7 @@ filelist_txt = Task(
     command  = generate_filelist,
     in_src   = src_files,
     out_list = "filelist.txt",
+    force    = True,
 )
 
 def generate_result(task):
