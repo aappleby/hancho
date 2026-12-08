@@ -2622,9 +2622,6 @@ def init(argv : list[str], stdout : TextIO) -> None:
     log.trace  (Log.GRAY3 + "Trace mode on\n")
     log.trace  (Log.GRAY3 + Dumper.dump(flags) + "\n")
 
-    log.info(Log.GRAY3 + "test" + Log.WHITE + "foo" + Log.RESET + "bar" + Log.BLUE + "foo" + Log.RESET + "bar\n")
-
-
     os.chdir(root)
 
     file  = flags.project.get('file', "build.hancho")
