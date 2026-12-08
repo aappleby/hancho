@@ -72,9 +72,10 @@ class TestTasks(unittest.TestCase):
             f"--project.file={__file__}",
             "--log.level=critical",
             #"--log.level=debug",
-            "--log.level=trace",
+            #"--log.level=trace",
             #"--log.wrap=True",
             "--build.max_errors=999",
+            "-w",
             *extra_args
         ]
 
@@ -202,7 +203,7 @@ class TestTasks(unittest.TestCase):
         good_task = hancho.Task(
             command="echo {in_src} >> {out_obj}",
             in_src="src/foo.c",
-            out_obj="{build.dest}/narp/foo.o",
+            out_obj="{env.repo.dest}/narp/foo.o",
         )
         self.assertFalse(Path("build/narp/foo.o").exists())
         self.run_tasks(0)
@@ -550,14 +551,14 @@ class TestTasks(unittest.TestCase):
             desc = "yes it's a test case",
             command = callback,
             in_files=[],
-            out_file="{flarp}",
+            out_file="{env.flarp}",
         )
-        self.assertEqual(hancho.Expander(t).flarp, "flarp.txt")
-        self.assertEqual(hancho.Expander(t).gnarp, 1)
-        self.assertEqual(hancho.Expander(t).snarp, True)
+        self.assertEqual(hancho.Expander(t).env.flarp, "flarp.txt")
+        self.assertEqual(hancho.Expander(t).env.gnarp, 1)
+        self.assertEqual(hancho.Expander(t).env.snarp, True)
 
         ex = hancho.Expander(t)
-        barp = ex.barp
+        barp = ex.env.barp
         barp = barp.scope
         self.assertIsInstance(barp, hancho.Dict)
         self.assertEqual(barp['a'], 'a')

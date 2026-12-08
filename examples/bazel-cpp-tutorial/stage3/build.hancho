@@ -3,10 +3,10 @@
 import os
 import sys
 
-repo.tools = load_script("tools_stage3.hancho")
+env.tools = load_script("tools_stage3.hancho")
 
-repo.tools.compile_cpp.includes.append(os.getcwd())
+env.tools.compile_cpp.includes.append(os.getcwd())
 
-repo.lib  = load_script("lib/build.hancho")
+env.lib  = load_script("lib/build.hancho")
 main = load_script("main/build.hancho")
 

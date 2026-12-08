@@ -44,6 +44,7 @@ from dataclasses import dataclass, field, replace
 from itertools import product
 from types import FunctionType, GeneratorType, ModuleType, NoneType
 from typing import (
+    TYPE_CHECKING,
     Any,
     ClassVar,
     Concatenate,
@@ -54,7 +55,10 @@ from typing import (
     cast,
 )
 
-from typing_extensions import TypeIs
+if TYPE_CHECKING:
+    from typing import TypeIs  # pyright: ignore[reportAttributeAccessIssue]
+
+#from typing_extensions import TypeIs
 
 # endregion
 # ==================================================================================================
@@ -112,7 +116,10 @@ class Blank: # pragma: no cover
         self.name: str = name
 
     def __repr__(self) -> str:
-        raise TypeError()
+        # If the user ever does print(___) (or pretty-prints a dict containing it),
+        # raising a TypeError() will crash. So... I guess this shouldn't be an error?
+        #raise TypeError()
+        return "YOU SHOULD NEVER SEE THIS"
 
     def __bool__(self) -> bool:
         raise TypeError("Can't convert blanks to bools")
@@ -888,21 +895,25 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
 
         # "local" scope
         if env.script is not ___:
-            self.trace_up(env.script, "get", key)
-            try:
-                return env.script[key]
-            except KeyError:
-                pass
+            self.trace_up(env.script._locals, "get", key)
+            if key in env.script._locals:
+                return env.script._locals[key]
 
         # "global" scope
-        self.trace_up(env.get(), "get", key)
-        if key in env.get():
-            return env.get()[key]
+        if env.script is not ___:
+            self.trace_up(env.script._globals, "get", key)
+            if key in env.script._globals:
+                return env.script._globals[key]
 
         # "builtins" scope
         self.trace_up(env.builtins.__dict__, "get", key)
         if key in env.builtins.__dict__:
             return env.builtins.__dict__[key]
+
+        # "env"
+        self.trace_up(env.get(), "get", key)
+        if key == "env":
+            return env.get()
 
         raise KeyError(key)
 
@@ -917,7 +928,6 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
         finally:
             if result is ___:
                 self.trace_end(self.scope, "get", key, f"Lookup of {key!r} failed!")
-                raise KeyError(key)
             else:
                 self.trace_end(self.scope, "get", key, result)
 
@@ -1002,7 +1012,10 @@ class Expander(abc.Mapping): # Expander _must_ be a mapping in order to go in ev
                     try:
                         self.trace_start(self.scope, "eval", block)
                         exp = block[1:-1]
-                        var = eval(exp, {}, self)
+                        new_var = eval(exp, {}, self)
+                        if new_var is ___:
+                            raise TypeError(f"Block {block} evaluated to ___")
+                        var = new_var
                     except RecursionError:
                         raise
                     except Exception as _:
@@ -1218,11 +1231,14 @@ class Dumper:  #pragma: no cover
         old_seen : set[Any] | None = Dumper.seen.get(None)
         new_seen : set[Any] = set() if old_seen is None else old_seen
 
-        with Dumper.seen.set(new_seen):
+        token = Dumper.seen.set(new_seen)
+        try:
             fold = fold or default_folds
             indent_stack2: list[str] = [" "] * indent_level
             opts = Dumper.Opts(cur_depth, max_depth, indent_stack2, fold, print_id, color_code, dump_private, tab, len, width, False)
             return cls._dump_to_str(None, val, opts)
+        finally:
+            Dumper.seen.reset(token)
 
     @staticmethod
     def dprint(*args : Any, **kwargs : Any) -> None:
@@ -1447,8 +1463,8 @@ class Runner(Scope):
 
     def __init__(self) -> None:
         self.name : str = "runner"
-        self.max_jobs : int   = "{build.max_jobs}"   #type:ignore
-        self.max_errors : int = "{build.max_errors}" #type:ignore
+        self.max_jobs : int   = "{env.build.max_jobs}"   #type:ignore
+        self.max_errors : int = "{env.build.max_errors}" #type:ignore
 
     def init(self) -> None:
         Expander.expand_all(self)
@@ -1820,7 +1836,6 @@ class Build(Scope):
     def __init__(self, *args : dict[str, Any], **kwargs : Any) -> None:
         self.name : str         = "build"
         self.dir : str          = "build"
-        #self.dest : str         = "{goodpath(join(repo.root + '/asdf', dir))}"
         self.tag : str          = ""
         self.force : bool       = False
         self.all_targets : bool = False
@@ -1868,10 +1883,10 @@ class Stats:
 # ==================================================================================================
 # region Env
 
-class Globals(Dict):
+class Env(Dict):
     pass
 
-class Env(Scope):
+class EnvCV(Scope):
     """
     Hancho has a bunch of 'global' variables that need to stay consistent and accesible to tasks
     regardless of what order those tasks run in. To ensure that, we bind the 'environment' to a
@@ -1884,7 +1899,7 @@ class Env(Scope):
     """
 
     def __init__(self) -> None:
-        env = Globals(
+        env = Env(
             name    = "env",
             log     = ___,
             runner  = ___,
@@ -1895,8 +1910,8 @@ class Env(Scope):
             stats   = ___,
             stdout  = sys.stdout,
         )
-        self._cv : contextvars.ContextVar[Globals]
-        super().__setattr__("_cv", contextvars.ContextVar[Globals]("env", default = env))
+        self._cv : contextvars.ContextVar[Env]
+        super().__setattr__("_cv", contextvars.ContextVar[Env]("env", default = env))
 
     def __getattr__(self, key : str) -> Any:
         try:
@@ -1907,21 +1922,21 @@ class Env(Scope):
     def __setattr__(self, key : str, val : Any) -> None:
         self._cv.get()[key] = val
 
-    def get(self) -> Globals:
+    def get(self) -> Env:
         return self._cv.get()
 
-    def set(self, env : Globals) -> contextvars.Token[Globals]:
+    def set(self, env : Env) -> contextvars.Token[Env]:
         return self._cv.set(env)
 
-    def reset(self, token : contextvars.Token[Globals]) -> None:
+    def reset(self, token : contextvars.Token[Env]) -> None:
         return self._cv.reset(token)
 
     def fork(self) -> contextvars.Token:
         """When we load a new script, it gets a fresh copy of its parent script's env via fork()."""
-        new_globals : Globals = cast(Globals, self._cv.get().fork())
+        new_globals : Env= cast(Env, self._cv.get().fork())
         return self._cv.set(new_globals)
 
-env = Env()
+env = EnvCV()
 
 # endregion
 # ==================================================================================================
@@ -1935,7 +1950,7 @@ class Project(Scope):
         self.name : str          = "project@" + Path.basename(file)
         self.file : str          = file
         self.path : Realpath     = "{realpath(file)}"  # type:ignore
-        self.root : Realpath     = "{dirname(resolve(project.file))}" #type:ignore
+        self.root : Realpath     = "{dirname(resolve(env.project.file))}" #type:ignore
         self.targets : list[str] = []
 
         self._all_outputs : set[Goodpath] = set()
@@ -1964,7 +1979,7 @@ class Repo(Scope):
         self.file : str      = file
         self.path : Realpath = "{realpath(file)}"         #type:ignore
         self.root : Realpath = "{dirname(file)}"          #type:ignore
-        self.dest : Goodpath = "{join(root, build.dir)}"  #type:ignore
+        self.dest : Goodpath = "{join(root, env.build.dir)}"  #type:ignore
 
         self.stat_db_path : Goodpath = "{goodpath(join(dest, 'hancho.json'))}" #type:ignore
         self.comp_db_path : Goodpath = "{goodpath(join(dest, 'compile_commands.json'))}" #type:ignore
@@ -1983,8 +1998,9 @@ class Repo(Scope):
 
     def load_stat_db(self) -> None:
         if Path.isfile(self.stat_db_path):
-            env.log.verbose(f"Loading stat_db {self.stat_db_path}\n")
-            self._stat_db = Utils.load_json(self.stat_db_path)
+            path = Realpath(self.stat_db_path)
+            env.log.verbose(f"Loading stat_db {path}\n")
+            self._stat_db = Utils.load_json(path)
         else:
             env.log.verbose(Log.DRED + f"Stat db not found: {self.stat_db_path}\n")
 
@@ -2017,6 +2033,9 @@ class Repo(Scope):
 class Locals(Dict):
     pass
 
+class Globals(Dict):
+    pass
+
 class Script(Scope):
     """
     The Script class holds the self and local scopes we use when exec()ing the script.
@@ -2031,9 +2050,14 @@ class Script(Scope):
         self.file : str      = file
         self.path : Realpath = "{realpath(file)}" #type:ignore
         self.root : Realpath = "{realpath(dirname(path))}" #type:ignore
-        self.dest : Goodpath = "{join(repo.dest, build.tag, relpath(script.root, repo.root))}" #type:ignore
+        self.dest : Goodpath = "{join(env.repo.dest, env.build.tag, relpath(env.script.root, env.repo.root))}" #type:ignore
 
         self._locals   = Locals()
+        self._globals = Globals(
+            env          = env.get(),
+            hancho       = env.builtins.hancho,
+            __builtins__ = env.builtins.__dict__
+        )
         self._tasks    = []
 
         # FIXME we still need a test for load(script, test_these_script_args, and_also_these)
@@ -2081,21 +2105,21 @@ class Script(Scope):
             # Python expects the globals dict to have a __builtins__, and if it's not there it will
             # add the default one to the dict. To stop that, we add __builtins__ ourselves and then
             # remove it when the script is done.
-            env_dict = env.get()
+            #env_dict = env.get()
             #assert '__builtins__' not in env_dict
-            env_dict.__builtins__ = env.builtins.__dict__
+            #env_dict.__builtins__ = env.builtins.__dict__
             try:
-                exec(code, env_dict, self._locals)
+                exec(code, self._globals, self._locals)
             except Exception as _:
                 traceback.print_exc()
                 raise
-            finally:
-                del env_dict.__builtins__
+            #finally:
+            #    del env_dict.__builtins__
 
             # This is _mandatory_, otherwise functions declared in a script cannot see their
             # sibling functions because they do _not_ bind locals(), only globals() - which is a
             # reference to env.get()
-            env_dict.update(self._locals)
+            self._globals.update(self._locals)
 
 # endregion
 # ==================================================================================================
@@ -2112,14 +2136,14 @@ class Task(Scope):
         self.name: str              = "task"
         self.desc: str              = "<no desc>"
         self.command: command_type  = ""
-        self.cwd: Realpath          = "{script.root}"  # type:ignore
-        self.dest: Goodpath         = "{script.dest}"  # type:ignore
+        self.cwd: Realpath          = "{env.script.root}"  # type:ignore
+        self.dest: Goodpath         = "{env.script.dest}"  # type:ignore
         self.depformat: str         = "gcc" if os.name == "posix" else "msvc"
-        self.dry_run: str           = "{build.dry_run}"
+        self.dry_run: str           = "{env.build.dry_run}"
         self.in_depfile: str | None = None
         self.job_size: int          = 1
-        self.force: bool            = "{build.force}"    # type:ignore
-        self.strict: bool           = "{build.strict}"   # type:ignore
+        self.force: bool            = "{env.build.force}"    # type:ignore
+        self.strict: bool           = "{env.build.strict}"   # type:ignore
 
         Utils.update(self.__dict__, *args, kwargs)
 
@@ -2252,7 +2276,7 @@ class Task(Scope):
         self.log_task(Log.INFO, text)
 
         if reason:
-            self.log_task(Log.VERBOSE, f"  " + reason + "\n")
+            self.log_task(Log.VERBOSE, "  " + reason + "\n")
 
         if not reason:
             self._skipped = True
@@ -2337,8 +2361,8 @@ class Task(Scope):
         self.log_task(Log.DEBUG, Dumper.dump(self, fold=[Task, asyncio.Task, contextvars.Context], dump_private = True) + "\n")
 
         # We eval these first because we need them for filename expansion
-        script_root = Realpath(ex.expand("{script.root}"))
-        script_dest = Goodpath(ex.expand("{script.dest}"))
+        script_root = Realpath(ex.expand("{env.script.root}"))
+        script_dest = Goodpath(ex.expand("{env.script.dest}"))
 
         # Then we expand all io fields and fix their paths.
         try:
@@ -2486,11 +2510,7 @@ class Task(Scope):
             new_in_files = {*Utils.leaves(self._in_files), *self._deplines}
 
             if old_in_files != new_in_files:
-                return "The set of input files for the task has changed"
-
-            for file in new_in_files:
-                if not Path.isfile(file):
-                    raise Task.BROKEN(f"Dependency in stat_db missing - {file}")
+                return "The set of inputs to the task has changed"
 
             # Check that the command matches
             new_command = Dumper.depointer(str(self.command))

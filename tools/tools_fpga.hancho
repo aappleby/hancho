@@ -67,14 +67,14 @@ def verilator(*, in_sv, **kwargs):
         verilated_o = tools_base.compile_cpp(
             in_src  = "/usr/local/share/verilator/include/verilated.cpp",
             out_obj = "verilated.o",
-            dest    = "{repo.dest}/verilator",
+            dest    = "{env.repo.dest}/verilator",
         )
 
     if not verilated_threads_o:
         verilated_threads_o = tools_base.compile_cpp(
             in_src  = "/usr/local/share/verilator/include/verilated_threads.cpp",
             out_obj = "verilated_threads.o",
-            dest    = "{repo.dest}/verilator",
+            dest    = "{env.repo.dest}/verilator",
         )
 
     verilated = verilator_cmd.fill(kwargs)(in_sv = in_sv)

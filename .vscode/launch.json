@@ -55,14 +55,14 @@
     },
 
     {
-      "name"    : "Debug tests/scripts/basic_compile.hancho",
+      "name"    : "Debug tests/scripts/arbitrary_flags.hancho",
       "type"    : "debugpy",
       "request" : "launch",
       "program" : "${workspaceFolder}/hancho.py",
       "cwd"     : "${workspaceFolder}/tests/scripts",
       "console" : "internalConsole",
       // "hancho -w -lverbose -C scripts -f basic_compile.hancho"
-      "args"    : ["-lverbose", "--log.width=80", "-f=basic_compile.hancho"],
+      "args"    : ["-ltrace", "--log.width=80", "-f=arbitrary_flags.hancho", "--hello.flag.world=hello"],
       "preLaunchTask": "wipe_build"
     },
 

@@ -2,5 +2,5 @@
 foo = 1
 scope = Dict()
 ex = Expander(scope)
-result = ex.expand("{script.foo}")
+result = ex.expand("{env.script.foo}")
 assert result == 1
